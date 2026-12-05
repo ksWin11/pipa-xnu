@@ -1,0 +1,19 @@
+--- a/bsd/dev/sweet_touch.c
++++ b/bsd/dev/sweet_touch.c
+@@ -851,11 +851,12 @@
+ 		 */
+ 		if (touch_invx) x = TOUCH_ABS_X - 1 - x;
+ 		/*
+-		 * (xnu 0182) The right half is the one turned over: with sweettouchinvy=1 the
+-		 * left half already lands where the finger is, the right half counts y the
+-		 * other way round.
++		 * (xnu 0184) The left half is the one turned over. With sweettouchinvy=1 the
++		 * left half already lands where the finger is and the right half is upside
++		 * down, so the turn belongs to the left half alone; 0182 had it the other way
++		 * round.
+ 		 */
+-		if (touch_invy && x >= TOUCH_ABS_X / 2) y = TOUCH_ABS_Y - 1 - y;
++		if (touch_invy && x < TOUCH_ABS_X / 2) y = TOUCH_ABS_Y - 1 - y;
+ 		if (!(st.active & (1u << id))) {
+ 			char line[128];
+ 

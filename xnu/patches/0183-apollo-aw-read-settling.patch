@@ -1,0 +1,28 @@
+--- a/bsd/dev/sweet_aw882xx.c
++++ b/bsd/dev/sweet_aw882xx.c
+@@ -373,6 +373,11 @@
+ 		    level(PIN_SDA), PIN_SCL, level(PIN_SCL));
+ 		return false;
+ 	}
++	/*
++	 * (xnu 0183) The part acknowledges its address long before it drives the two data
++	 * bytes: at 100 kHz the first bit of the answer was often still 1, which reads as
++	 * 0xffff. Give it a little time after the address, and let the bytes come slower.
++	 */
+ 	i2c_start();
+ 	answered = i2c_write((uint8_t)(address << 1)) && i2c_write(reg);
+ 	if (answered) {
+@@ -380,8 +385,13 @@
+ 		answered = i2c_write((uint8_t)(address << 1 | 1));
+ 	}
+ 	if (answered) {
++		unsigned was = half_us;
++
++		spin_us(100);           /* the part turns the register into a byte pair */
++		half_us = 20;           /* 25 kHz for the answer: at 100 kHz it was not driven in time */
+ 		*value = (uint16_t)(i2c_read(true) << 8);
+ 		*value |= i2c_read(false);
++		half_us = was;
+ 	}
+ 	i2c_stop();
+ 	bus_give_back();
