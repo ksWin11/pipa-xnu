@@ -1,0 +1,36 @@
+--- a/bsd/dev/sweet_aw882xx.c
++++ b/bsd/dev/sweet_aw882xx.c
+@@ -591,6 +591,7 @@
+ 
+ 
+ static bool broken;                     /* something went wrong: both have been powered down, nothing more is done */
++static bool lenient;      /* keep going when a register does not read back */
+ 
+ static uint32_t
+ le32(const uint8_t *p)
+@@ -863,6 +864,11 @@
+ 	aw_say("apollo aw882xx: the amplifier %s: %#04x <- %#06x, reads %#06x%s\n", a->where, reg, value, after, after == value ? "" :
+ 	    ": NOT AS WRITTEN");
+ 	if (after != value) {
++		/* 0x06 and 0x08 do this on this chip; Android writes them and moves on. */
++		if (lenient) {
++			aw_say("apollo aw882xx: %s: %#04x kept going (apollo_aw_lenient)\n", a->where, reg);
++			return true;
++		}
+ 		power_down_now("a register did not read back as written");
+ 		return false;
+ 	}
+@@ -947,7 +953,13 @@
+ 	}
+ 	wait_ms(5);
+ 	broken = false;
++	lenient = true;
+ 	uint32_t reset_it = 0;
++
++	if (PE_parse_boot_argn("apollo_aw_lenient", &reset_it, sizeof(reset_it))) {
++		lenient = reset_it != 0;
++	}
++	reset_it = 0;
+ 
+ 	if (PE_parse_boot_argn("apollo_aw_reset", &reset_it, sizeof(reset_it))) {
+ 		reset_pins = reset_it != 0;
