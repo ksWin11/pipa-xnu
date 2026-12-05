@@ -1,0 +1,85 @@
+--- a/bsd/dev/sweet_touch.c
++++ b/bsd/dev/sweet_touch.c
+@@ -49,6 +49,7 @@
+ #include <machine/machine_routines.h>
+ #include <pexpert/pexpert.h>
+ #include <pexpert/device_tree.h>
++#include <sys/sysctl.h>
+ 
+ extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
+ extern kern_return_t thread_terminate(thread_t);
+@@ -113,6 +114,25 @@
+ static bool touch_invx;
+ static bool touch_invy;
+ static bool touch_swap;
++static bool touch_raw16;   /* the panel reports 16-bit big-endian tenths of a pixel */
++
++/* The console is invisible once iOS owns the screen, so keep the first reports here. */
++static char touch_log[4096];
++static size_t touch_log_used;
++
++static void
++touch_log_append(const char *s)
++{
++	size_t n = strlen(s);
++	if (touch_log_used + n + 1 >= sizeof(touch_log))
++		return;
++	memcpy(touch_log + touch_log_used, s, n);
++	touch_log_used += n;
++	touch_log[touch_log_used] = 0;
++}
++
++SYSCTL_STRING(_kern, OID_AUTO, touchlog, CTLFLAG_RD, touch_log, sizeof(touch_log),
++    "the first touch reports, raw and decoded both ways");
+ 
+ /* NT36xxx SPI protocol (Novatek nt36xxx_spi driver) */
+ #define NVT_SPI_HDR          2              /* address byte + dummy byte */
+@@ -791,16 +811,32 @@
+ 	}
+ 
+ 	uint32_t now = 0;
+-	for (unsigned i = 0; i < TOUCH_MAX_FINGERS && 6u * i + 3u < len; ++i) {
++	for (unsigned i = 0; i < TOUCH_MAX_FINGERS && 6u * i + 5u <= len; ++i) {
+ 		const uint8_t *p = r + 6u * i;
+ 		unsigned id = p[0] >> 3, status = p[0] & 7u;
+ 		if (id == 0 || id > TOUCH_MAX_FINGERS || (status != 1 && status != 2))
+ 			continue;
+ 		id -= 1;
+-		int x = (p[1] << 4) | (p[3] >> 4);
+-		int y = (p[2] << 4) | (p[3] & 0x0f);
++		/*
++		 * Two layouts are in the wild for the same panel: the 12-bit packing
++		 * above, and 16-bit big-endian coordinates in tenths of a pixel.
++		 * sweettouchraw=1 picks the second one.
++		 */
++		int x12 = (p[1] << 4) | (p[3] >> 4);
++		int y12 = (p[2] << 4) | (p[3] & 0x0f);
++		int x16 = (((int)p[1] << 8) | p[2]) / 10;
++		int y16 = (((int)p[3] << 8) | p[4]) / 10;
++		int x = touch_raw16 ? x16 : x12;
++		int y = touch_raw16 ? y16 : y12;
+ 		if (x >= TOUCH_ABS_X) x = TOUCH_ABS_X - 1;
+ 		if (y >= TOUCH_ABS_Y) y = TOUCH_ABS_Y - 1;
++		if (i == 0 && touch_log_used < sizeof(touch_log) - 128) {
++			char line[128];
++			snprintf(line, sizeof(line),
++			    "%02x %02x %02x %02x %02x %02x: 12-bit %d,%d  16-bit %d,%d\n",
++			    p[0], p[1], p[2], p[3], p[4], p[5], x12, y12, x16, y16);
++			touch_log_append(line);
++		}
+ 		if (touch_swap) {
+ 			int t = x;
+ 			x = y;
+@@ -1003,6 +1039,12 @@
+ 	turn = 0;
+ 	if (PE_parse_boot_argn("sweettouchswap", &turn, sizeof(turn)))
+ 		touch_swap = turn != 0;
++	turn = 0;
++	if (PE_parse_boot_argn("sweettouchraw", &turn, sizeof(turn)))
++		touch_raw16 = turn != 0;
++	printf("SWEET TOUCH: coordinates %s (panel %dx%d)\n",
++	    touch_raw16 ? "16-bit tenths of a pixel" : "12-bit packed",
++	    TOUCH_ABS_X, TOUCH_ABS_Y);
+ 	if (touch_invx || touch_invy || touch_swap)
+ 		printf("SWEET TOUCH: report turned: invx %d invy %d swap %d (panel %dx%d)\n",
+ 		    touch_invx, touch_invy, touch_swap, TOUCH_ABS_X, TOUCH_ABS_Y);
