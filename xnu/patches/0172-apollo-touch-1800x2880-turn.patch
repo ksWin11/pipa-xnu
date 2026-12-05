@@ -1,0 +1,59 @@
+--- a/bsd/dev/sweet_touch.c
++++ b/bsd/dev/sweet_touch.c
+@@ -98,8 +98,21 @@
+ #define TOUCH_SPI_CFG        ((1u << 2) | (2u << 6))  /* func qup4, 6 mA, no pull */
+ 
+ #define TOUCH_MAX_FINGERS    10
+-#define TOUCH_ABS_X          1080
+-#define TOUCH_ABS_Y          2400
++#define TOUCH_ABS_X          1800
++#define TOUCH_ABS_Y          2880
++
++/*
++ * Not every panel puts the touch controller the same way round as the
++ * display.  These three, set from the boot arguments, turn the report
++ * round without a new kernel:
++ *
++ *   sweettouchinvx=1   x becomes TOUCH_ABS_X - 1 - x
++ *   sweettouchinvy=1   y becomes TOUCH_ABS_Y - 1 - y
++ *   sweettouchswap=1   x and y change places (for a quarter turn)
++ */
++static bool touch_invx;
++static bool touch_invy;
++static bool touch_swap;
+ 
+ /* NT36xxx SPI protocol (Novatek nt36xxx_spi driver) */
+ #define NVT_SPI_HDR          2              /* address byte + dummy byte */
+@@ -788,6 +801,13 @@
+ 		int y = (p[2] << 4) | (p[3] & 0x0f);
+ 		if (x >= TOUCH_ABS_X) x = TOUCH_ABS_X - 1;
+ 		if (y >= TOUCH_ABS_Y) y = TOUCH_ABS_Y - 1;
++		if (touch_swap) {
++			int t = x;
++			x = y;
++			y = t;
++		}
++		if (touch_invx) x = TOUCH_ABS_X - 1 - x;
++		if (touch_invy) y = TOUCH_ABS_Y - 1 - y;
+ 		now |= 1u << id;
+ 		if (!(st.active & (1u << id)) || st.x[id] != x || st.y[id] != y) {
+ 			st.x[id] = x;
+@@ -974,6 +994,18 @@
+ 	}
+ 
+ 	(void)PE_parse_boot_argn("sweettouch_debug", &st.debug, sizeof(st.debug));
++	int turn = 0;
++	if (PE_parse_boot_argn("sweettouchinvx", &turn, sizeof(turn)))
++		touch_invx = turn != 0;
++	turn = 0;
++	if (PE_parse_boot_argn("sweettouchinvy", &turn, sizeof(turn)))
++		touch_invy = turn != 0;
++	turn = 0;
++	if (PE_parse_boot_argn("sweettouchswap", &turn, sizeof(turn)))
++		touch_swap = turn != 0;
++	if (touch_invx || touch_invy || touch_swap)
++		printf("SWEET TOUCH: report turned: invx %d invy %d swap %d (panel %dx%d)\n",
++		    touch_invx, touch_invy, touch_swap, TOUCH_ABS_X, TOUCH_ABS_Y);
+ 	st.stage = 4;
+ 	st.se_pa = TOUCH_SE_PA;
+ 	st.rst = TOUCH_RST_GPIO;
