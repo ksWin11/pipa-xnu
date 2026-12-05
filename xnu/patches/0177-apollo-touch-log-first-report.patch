@@ -1,0 +1,32 @@
+--- a/bsd/dev/sweet_touch.c
++++ b/bsd/dev/sweet_touch.c
+@@ -838,14 +838,6 @@
+ 		int y = touch_raw16 ? y16 : y12;
+ 		if (x >= TOUCH_ABS_X) x = TOUCH_ABS_X - 1;
+ 		if (y >= TOUCH_ABS_Y) y = TOUCH_ABS_Y - 1;
+-		if (status == 1) {
+-			char line[128];
+-
+-			snprintf(line, sizeof(line),
+-			    "id%u: %02x %02x %02x %02x %02x %02x  16-bit %d,%d\n",
+-			    id + 1, p[0], p[1], p[2], p[3], p[4], p[5], x16, y16);
+-			touch_log_append(line);
+-		}
+ 		if (touch_swap) {
+ 			int t = x;
+ 			x = y;
+@@ -853,6 +845,14 @@
+ 		}
+ 		if (touch_invx) x = TOUCH_ABS_X - 1 - x;
+ 		if (touch_invy) y = TOUCH_ABS_Y - 1 - y;
++		if (!(st.active & (1u << id))) {
++			char line[128];
++
++			snprintf(line, sizeof(line),
++			    "id%u st%u: %02x %02x %02x %02x %02x %02x  16-bit %d,%d\n",
++			    id + 1, status, p[0], p[1], p[2], p[3], p[4], p[5], x16, y16);
++			touch_log_append(line);
++		}
+ 		now |= 1u << id;
+ 		if (!(st.active & (1u << id)) || st.x[id] != x || st.y[id] != y) {
+ 			st.x[id] = x;
