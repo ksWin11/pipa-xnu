@@ -140,10 +140,12 @@ jobs:
           # ("failed to size member srng_key"), and that stops the link. A stub lets it
           # link; the CTF data is only what dtrace reads, and nothing here does.
           ( for i in $(seq 1 1200); do
-              if [ -e fakeroot/usr/local/bin/ctfconvert ]; then
-                printf '#!/bin/sh\nexit 0\n' > fakeroot/usr/local/bin/ctfconvert
-                chmod +x fakeroot/usr/local/bin/ctfconvert
-              fi
+              for t in ctfconvert ctfmerge; do
+                if [ -e fakeroot/usr/local/bin/$t ]; then
+                  printf '#!/bin/sh\nexit 0\n' > fakeroot/usr/local/bin/$t
+                  chmod +x fakeroot/usr/local/bin/$t
+                fi
+              done
               sleep 2
             done ) &
           bash build.sh 2>&1 | tee ../build.log
