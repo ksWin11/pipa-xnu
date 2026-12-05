@@ -1,0 +1,53 @@
+--- a/bsd/dev/sweet_aw882xx.c
++++ b/bsd/dev/sweet_aw882xx.c
+@@ -62,7 +62,7 @@
+  */
+ #include <sys/sysctl.h>
+ 
+-static char aw_log[16384];
++static char aw_log[65536];             /* the whole of a prepare, four amplifiers' worth */
+ static size_t aw_log_used;
+ 
+ static void
+@@ -542,6 +542,9 @@
+ 	uint16_t volume;                /* where it is now */
+ 	uint16_t volume_high;           /* the profile's bits 15:10 of 0x05, which the volume leaves as they are */
+ 	bool prepared, started;
++	unsigned misses;                /* registers that did not read back, only counted (see put()) */
++	uint8_t first_miss;             /* the first such register, and what it answered */
++	uint16_t first_miss_value;
+ 	/* the monitor's tables (from the file) and what was last seen */
+ 	struct { int16_t min, max; uint16_t less; } temp_rows[MONITOR_ROWS], vbat_rows[MONITOR_ROWS];
+ 	unsigned temp_count, vbat_count, looks;
+@@ -914,7 +917,15 @@
+ 	if (after != value) {
+ 		/* 0x06 and 0x08 do this on this chip; Android writes them and moves on. */
+ 		if (lenient) {
+-			aw_say("apollo aw882xx: %s: %#04x kept going (apollo_aw_lenient)\n", a->where, reg);
++			/*
++			 * (xnu 0186) A line each filled the log before the start sequence could write
++			 * its own; count them and say the first one at the end of prepare.
++			 */
++			if (a->misses == 0) {
++				a->first_miss = reg;
++				a->first_miss_value = after;
++			}
++			a->misses++;
+ 			return true;
+ 		}
+ 		power_down_now("a register did not read back as written");
+@@ -1169,6 +1180,14 @@
+ 		}
+ 		if (!put(a, AW_VSNTM1, vcalb) || !set_volume(a, VOLUME_LOWEST)) {
+ 			return false;
++		}
++	}
++	for (unsigned i = 0; i < AMPS; i++) {
++		struct amplifier *a = &amplifiers[i];
++
++		if (a->misses != 0) {
++			aw_say("apollo aw882xx: the amplifier %s: %u registers did not read back as written (the first, %#04x, read %#06x)\n",
++			    a->where, a->misses, a->first_miss, a->first_miss_value);
+ 		}
+ 	}
+ 	aw_say("apollo aw882xx: ALL FOUR AMPLIFIERS ARE CONFIGURED as Android's Music profile has them: powered down, muted, at the lowest volume\n");
