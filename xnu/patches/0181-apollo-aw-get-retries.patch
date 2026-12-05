@@ -1,0 +1,33 @@
+--- a/bsd/dev/sweet_aw882xx.c
++++ b/bsd/dev/sweet_aw882xx.c
+@@ -897,13 +897,25 @@
+ static bool
+ get(struct amplifier *a, uint8_t reg, uint16_t *value)
+ {
++	/*
++	 * (xnu 0181) Reads come back 0xffff when the chip is still busy, exactly as
++	 * the read-backs in put() do, so ask again before believing it.
++	 */
+ 	bus_sda = a->bus->sda;
+ 	bus_scl = a->bus->scl;
+-	if (!register_read(a->address, reg, value)) {
+-		aw_say("apollo aw882xx: the amplifier %s: %#04x NOT READ\n", a->where, reg);
+-		return false;
+-	}
+-	return true;
++	for (unsigned tries = 0; tries < 4; tries++) {
++		if (register_read(a->address, reg, value) && *value != 0xffff) {
++			if (tries > 0) {
++				aw_say("apollo aw882xx: the amplifier %s: %#04x read on try %u\n", a->where, reg, tries + 1);
++			}
++			return true;
++		}
++		if (tries + 1 < 4) {
++			wait_ms(1);
++		}
++	}
++	aw_say("apollo aw882xx: the amplifier %s: %#04x NOT READ\n", a->where, reg);
++	return false;
+ }
+ 
+ /* The bits of 0x04 named in `bits' set or cleared, the rest as they read. */
