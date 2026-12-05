@@ -1,0 +1,70 @@
+--- a/bsd/dev/sweet_aw882xx.c
++++ b/bsd/dev/sweet_aw882xx.c
+@@ -951,7 +951,7 @@
+ 		wait_ms(2);
+ 		aw_say("apollo aw882xx: gpio%u (a speaker enable) driven high: reads %u\n", pin, level(pin));
+ 	}
+-	wait_ms(5);
++	wait_ms(25);
+ 	broken = false;
+ 	lenient = true;
+ 	uint32_t reset_it = 0;
+@@ -1000,32 +1000,36 @@
+ 		int icalk, vcalk;
+ 		uint16_t vcalb, ef_or = 0;
+ 
+-		reset_pulse(a);
+-		if (!get(a, AW_ID, &id)) {
+-			bool answered;
+-
+-			aw_say("apollo aw882xx: nobody at I2C address %#x; a reset pulse, then one more try\n", a->address);
+-			if (reset_force(a)) {
+-				wait_ms(5);
+-			}
+-			answered = get(a, AW_ID, &id);
++		{
++			unsigned tries = 6, t;
++			bool answered = false;
++
++			reset_pulse(a);
++			wait_ms(30);
++			for (t = 0; t < tries; t++) {
++				if (t != 0) {
++					if (t == 3) {
++						half_us = 20;   /* a part that stretches the clock: 25 kHz */
++					}
++					reset_force(a);
++					wait_ms(30);
++				}
++				id = 0;
++				if (get(a, AW_ID, &id) && id != 0 && id != 0xffff && known_id(id)) {
++					answered = true;
++					break;
++				}
++				aw_say("apollo aw882xx: %s: try %u read %#06x\n", a->where, t + 1, id);
++			}
++			half_us = 5;
+ 			if (!answered) {
+-				unsigned was = half_us;
+-
+-				half_us = 20;   /* (a part that stretches the clock, or slow pull-ups: 25 kHz) */
+-				aw_say("apollo aw882xx: still nobody at %#x; 25 kHz, a reset pulse, one last try\n", a->address);
+-				if (reset_force(a)) {
+-					wait_ms(5);
+-				}
+-				answered = get(a, AW_ID, &id);
+-				half_us = was;
+-			}
+-			if (!answered) {
+-				aw_say("apollo aw882xx: still nobody at I2C address %#x: not powered, or not there\n", a->address);
++				aw_say("apollo aw882xx: %s gives no chip ID after %u tries: left alone\n", a->where, tries);
+ 				power_down_now("an amplifier does not answer");
+ 				return false;
+ 			}
+-			aw_say("apollo aw882xx: the amplifier %s answered after a reset pulse\n", a->where);
++			if (t != 0) {
++				aw_say("apollo aw882xx: the amplifier %s answered on try %u\n", a->where, t + 1);
++			}
+ 		}
+ 		aw_say("apollo aw882xx: the amplifier %s: chip ID %#06x, %s\n", a->where, id, amplifier_name(id));
+ 		if (!known_id(id)) {
