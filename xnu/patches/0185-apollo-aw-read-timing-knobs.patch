@@ -1,0 +1,70 @@
+--- a/bsd/dev/sweet_aw882xx.c
++++ b/bsd/dev/sweet_aw882xx.c
+@@ -242,6 +242,17 @@
+ /* ---- I2C by hand ----------------------------------------------------------------------------------- */
+ 
+ static unsigned half_us = 5;           /* half a clock: 5 us is 100 kHz, 20 us is 25 kHz, the fallback */
++/*
++ * (xnu 0185) Whole registers came back shifted one bit left (0x34e8 read as 0x69ff),
++ * which is what a bit sampled before the part put it out looks like. The clock line is
++ * raised by a pull-up here, not driven high, so these three decide how much later the
++ * bit is taken: apollo_aw_sample=0 takes it where it was, 1 (the default) one clock
++ * half later, 2 two; apollo_aw_scl=1 drives the clock high instead of letting it float;
++ * apollo_aw_settle=us is the pause between the address and the answer.
++ */
++static int scl_drive;
++static unsigned sample_halves = 1;
++static unsigned settle_us = 100;
+ 
+ static void
+ half_bit(void)
+@@ -253,6 +264,11 @@
+ static void
+ line(unsigned pin, bool high)
+ {
++	if (high && scl_drive && pin == PIN_SCL) {
++		wr(GPIO_IO(pin), 2);
++		wr(GPIO_CFG(pin), CFG_PULL_UP | CFG_OUTPUT);
++		return;
++	}
+ 	wr(GPIO_IO(pin), 0);
+ 	wr(GPIO_CFG(pin), CFG_PULL_UP | (high ? 0 : CFG_OUTPUT));
+ }
+@@ -300,6 +316,9 @@
+ 		half_bit();             /* (a device may hold the clock low until it is ready) */
+ 	}
+ 	half_bit();
++	for (unsigned later = 0; later < sample_halves; later++) {
++		half_bit();
++	}
+ 	in = level(PIN_SDA);
+ 	line(PIN_SCL, false);
+ 	return in;
+@@ -387,7 +406,7 @@
+ 	if (answered) {
+ 		unsigned was = half_us;
+ 
+-		spin_us(100);           /* the part turns the register into a byte pair */
++		spin_us(settle_us);     /* the part turns the register into a byte pair */
+ 		half_us = 20;           /* 25 kHz for the answer: at 100 kHz it was not driven in time */
+ 		*value = (uint16_t)(i2c_read(true) << 8);
+ 		*value |= i2c_read(false);
+@@ -1015,6 +1034,18 @@
+ 	}
+ 	if (PE_parse_boot_argn("apollo_aw_slots", &wanted_slots, sizeof(wanted_slots))) {
+ 		per_device_profiles = wanted_slots != 0;
++	}
++	reset_it = 0;
++	if (PE_parse_boot_argn("apollo_aw_scl", &reset_it, sizeof(reset_it))) {
++		scl_drive = reset_it != 0;
++	}
++	reset_it = 0;
++	if (PE_parse_boot_argn("apollo_aw_sample", &reset_it, sizeof(reset_it))) {
++		sample_halves = reset_it > 4 ? 4 : reset_it;
++	}
++	reset_it = 0;
++	if (PE_parse_boot_argn("apollo_aw_settle", &reset_it, sizeof(reset_it))) {
++		settle_us = reset_it;
+ 	}
+ 	if (per_device_profiles) {
+ 		amplifiers[1].device = 3;
