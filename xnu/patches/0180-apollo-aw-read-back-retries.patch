@@ -1,0 +1,42 @@
+--- a/bsd/dev/sweet_aw882xx.c
++++ b/bsd/dev/sweet_aw882xx.c
+@@ -856,13 +856,32 @@
+ 		power_down_now("a write was not acknowledged");
+ 		return false;
+ 	}
+-	if (!register_read(a->address, reg, &after)) {
+-		aw_say("apollo aw882xx: the amplifier %s: %#04x <- %#06x, NOT READ BACK\n", a->where, reg, value);
+-		power_down_now("a register could not be read back");
+-		return false;
+-	}
+-	aw_say("apollo aw882xx: the amplifier %s: %#04x <- %#06x, reads %#06x%s\n", a->where, reg, value, after, after == value ? "" :
+-	    ": NOT AS WRITTEN");
++	/*
++	 * (xnu 0180) The chip answers, but about every other read comes back 0xffff:
++	 * it is still busy with the write when the read starts.  Read it again, up to
++	 * four times a millisecond apart, and take the value that matches.
++	 */
++	{
++		bool read_ok = false;
++		unsigned tries;
++
++		for (tries = 0; tries < 4; tries++) {
++			read_ok = register_read(a->address, reg, &after);
++			if (read_ok && after == value) {
++				break;
++			}
++			if (tries + 1 < 4) {
++				wait_ms(1);
++			}
++		}
++		if (!read_ok) {
++			aw_say("apollo aw882xx: the amplifier %s: %#04x <- %#06x, NOT READ BACK\n", a->where, reg, value);
++			power_down_now("a register could not be read back");
++			return false;
++		}
++		aw_say("apollo aw882xx: the amplifier %s: %#04x <- %#06x, reads %#06x after %u tries%s\n", a->where, reg, value,
++		    after, tries + 1, after == value ? "" : ": NOT AS WRITTEN");
++	}
+ 	if (after != value) {
+ 		/* 0x06 and 0x08 do this on this chip; Android writes them and moves on. */
+ 		if (lenient) {
