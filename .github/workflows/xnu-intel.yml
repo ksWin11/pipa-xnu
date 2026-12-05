@@ -1,4 +1,4 @@
-﻿name: xnu-intel
+name: xnu-intel
 
 on:
   workflow_dispatch:
@@ -139,14 +139,22 @@ jobs:
           # The runner's ctfconvert no longer sizes every struct of the kernel
           # ("failed to size member srng_key"), and that stops the link. A stub lets it
           # link; the CTF data is only what dtrace reads, and nothing here does.
-          ( for i in $(seq 1 1200); do
+          ( for i in $(seq 1 1800); do
               for t in ctfconvert ctfmerge; do
-                if [ -e fakeroot/usr/local/bin/$t ]; then
-                  printf '#!/bin/sh\nexit 0\n' > fakeroot/usr/local/bin/$t
-                  chmod +x fakeroot/usr/local/bin/$t
+                f=fakeroot/usr/local/bin/$t
+                [ -e "$f" ] || continue
+                now=$(date +%s)
+                made=$(stat -f %m "$f" 2>/dev/null || echo "$now")
+                size=$(stat -f %z "$f" 2>/dev/null || echo 0)
+                # xcodebuild still runs dsymutil on the real binary right after building it;
+                # replacing it inside that window fails the dtrace build. Only stub a file
+                # that has been left alone for a while and is not already a stub.
+                if [ $((now - made)) -gt 25 ] && [ "$size" -gt 100 ]; then
+                  printf '#!/bin/sh\nexit 0\n' > "$f"
+                  chmod +x "$f"
                 fi
               done
-              sleep 2
+              sleep 3
             done ) &
           bash build.sh 2>&1 | tee ../build.log
 
