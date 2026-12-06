@@ -1,0 +1,43 @@
+--- a/bsd/dev/sweet_aw882xx.c
++++ b/bsd/dev/sweet_aw882xx.c
+@@ -250,6 +250,7 @@
+  * half later, 2 two; apollo_aw_scl=1 drives the clock high instead of letting it float;
+  * apollo_aw_settle=us is the pause between the address and the answer.
+  */
++static bool verbose;                 /* apollo_aw_verbose=1: a line for every register of the profile */
+ static int scl_drive;
+ static unsigned sample_halves = 1;
+ static unsigned settle_us = 100;
+@@ -911,8 +912,10 @@
+ 			power_down_now("a register could not be read back");
+ 			return false;
+ 		}
+-		aw_say("apollo aw882xx: the amplifier %s: %#04x <- %#06x, reads %#06x after %u tries%s\n", a->where, reg, value,
+-		    after, tries + 1, after == value ? "" : ": NOT AS WRITTEN");
++		if (verbose || after != value) {
++			aw_say("apollo aw882xx: the amplifier %s: %#04x <- %#06x, reads %#06x after %u tries%s\n", a->where, reg,
++			    value, after, tries + 1, after == value ? "" : ": NOT AS WRITTEN");
++		}
+ 	}
+ 	if (after != value) {
+ 		/* 0x06 and 0x08 do this on this chip; Android writes them and moves on. */
+@@ -945,7 +948,7 @@
+ 	bus_scl = a->bus->scl;
+ 	for (unsigned tries = 0; tries < 4; tries++) {
+ 		if (register_read(a->address, reg, value) && *value != 0xffff) {
+-			if (tries > 0) {
++			if (tries > 0 && verbose) {
+ 				aw_say("apollo aw882xx: the amplifier %s: %#04x read on try %u\n", a->where, reg, tries + 1);
+ 			}
+ 			return true;
+@@ -1057,6 +1060,10 @@
+ 	reset_it = 0;
+ 	if (PE_parse_boot_argn("apollo_aw_settle", &reset_it, sizeof(reset_it))) {
+ 		settle_us = reset_it;
++	}
++	reset_it = 0;
++	if (PE_parse_boot_argn("apollo_aw_verbose", &reset_it, sizeof(reset_it))) {
++		verbose = reset_it != 0;
+ 	}
+ 	if (per_device_profiles) {
+ 		amplifiers[1].device = 3;
