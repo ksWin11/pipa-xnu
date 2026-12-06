@@ -1,0 +1,53 @@
+--- a/bsd/dev/sweet_aw882xx.c
++++ b/bsd/dev/sweet_aw882xx.c
+@@ -79,7 +79,9 @@
+ 		aw_log[sizeof(aw_log) - 1] = '\0';
+ 	}
+ 	aw_log_used = strlen(aw_log);
+-	say("%s", line);
++	if (console_log) {
++		say("%s", line);
++	}
+ }
+ 
+ SYSCTL_STRING(_kern, OID_AUTO, awlog, CTLFLAG_RD, aw_log, sizeof(aw_log),
+@@ -251,9 +253,11 @@
+  * apollo_aw_settle=us is the pause between the address and the answer.
+  */
+ static bool verbose;                 /* apollo_aw_verbose=1: a line for every register of the profile */
++static bool console_log;             /* apollo_aw_console=1: also print to the console (it can block) */
+ static int scl_drive;
+ static unsigned sample_halves = 1;
+ static unsigned settle_us = 100;
++static unsigned read_half_us = 20;   /* apollo_aw_readhalf: the answer comes at 25 kHz by default */
+ 
+ static void
+ half_bit(void)
+@@ -408,7 +412,7 @@
+ 		unsigned was = half_us;
+ 
+ 		spin_us(settle_us);     /* the part turns the register into a byte pair */
+-		half_us = 20;           /* 25 kHz for the answer: at 100 kHz it was not driven in time */
++		half_us = read_half_us; /* 25 kHz for the answer: at 100 kHz it was not driven in time */
+ 		*value = (uint16_t)(i2c_read(true) << 8);
+ 		*value |= i2c_read(false);
+ 		half_us = was;
+@@ -1064,6 +1068,18 @@
+ 	reset_it = 0;
+ 	if (PE_parse_boot_argn("apollo_aw_verbose", &reset_it, sizeof(reset_it))) {
+ 		verbose = reset_it != 0;
++	}
++	reset_it = 0;
++	if (PE_parse_boot_argn("apollo_aw_console", &reset_it, sizeof(reset_it))) {
++		console_log = reset_it != 0;
++	}
++	reset_it = 0;
++	if (PE_parse_boot_argn("apollo_aw_half", &reset_it, sizeof(reset_it))) {
++		half_us = reset_it;
++	}
++	reset_it = 0;
++	if (PE_parse_boot_argn("apollo_aw_readhalf", &reset_it, sizeof(reset_it))) {
++		read_half_us = reset_it;
+ 	}
+ 	if (per_device_profiles) {
+ 		amplifiers[1].device = 3;
