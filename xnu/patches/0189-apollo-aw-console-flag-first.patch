@@ -1,0 +1,18 @@
+--- a/bsd/dev/sweet_aw882xx.c
++++ b/bsd/dev/sweet_aw882xx.c
+@@ -64,6 +64,7 @@
+ 
+ static char aw_log[65536];             /* the whole of a prepare, four amplifiers' worth */
+ static size_t aw_log_used;
++static bool console_log;            /* apollo_aw_console=1: also print where it can block */
+ 
+ static void
+ aw_say(const char *format, ...)
+@@ -253,7 +254,6 @@
+  * apollo_aw_settle=us is the pause between the address and the answer.
+  */
+ static bool verbose;                 /* apollo_aw_verbose=1: a line for every register of the profile */
+-static bool console_log;             /* apollo_aw_console=1: also print to the console (it can block) */
+ static int scl_drive;
+ static unsigned sample_halves = 1;
+ static unsigned settle_us = 100;
