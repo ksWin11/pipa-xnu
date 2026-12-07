@@ -1,0 +1,82 @@
+xnu: 0196 let the amplifier's frame be 2, 4 or 8 slots
+
+The bit clock is 48 kHz x 32 bits x the slots: Android's 8-slot TDM frame
+runs it at 12.288 MHz, and the AW88261's clock detector stays silent there.
+Two slots make an I2S frame of 3.072 MHz.  apollo_tdm_slots and
+apollo_tdm_invert choose at boot.
+
+---
+
+--- a/bsd/dev/sweet_sound.c
++++ b/bsd/dev/sweet_sound.c
+@@ -368,6 +368,10 @@
+ #define CLOCK_INVERT_COUPLE_NO  4
+ #define RATE                    48000
+ #define SLOTS                   8               /* Android's frame: 8 slots of 32 bits */
++static unsigned tdm_slots = 2;          /* xnu 0196: the frame is 2 slots unless apollo_tdm_slots says otherwise: 8
++                                         * slots of 32 bits make a 12.288 MHz bit clock, and the amplifier's clock
++                                         * detector wants an I2S frame's 3.072 MHz */
++static unsigned tdm_invert = 1;         /* the frame sync inverted, as Android's tree has it (apollo_tdm_invert) */
+ #define SLOT_BITS               32
+ #define PORT_BITS               32              /* the mixer path's S32_LE */
+ 
+@@ -447,9 +451,9 @@
+ static bool
+ afe_clock(bool on)
+ {
+-	struct afe_clock_set clock = { 1, CLOCK_TER_TDM_IBIT, RATE * SLOT_BITS * SLOTS, CLOCK_INVERT_COUPLE_NO, 0, on };
+-
+-	return afe_service_param(on ? "the TDM bit clock (0x204) at 12.288 MHz, on" : "the TDM bit clock, off", AFE_MODULE_CLOCK_SET,
++	struct afe_clock_set clock = { 1, CLOCK_TER_TDM_IBIT, RATE * SLOT_BITS * tdm_slots, CLOCK_INVERT_COUPLE_NO, 0, on };
++
++	return afe_service_param(on ? "the TDM bit clock (0x204) at 48 kHz x 32 bits x the frame's slots, on" : "the TDM bit clock, off", AFE_MODULE_CLOCK_SET,
+ 	           AFE_PARAM_ID_CLOCK_SET, &clock, sizeof(clock));
+ }
+ 
+@@ -459,12 +463,12 @@
+ 	struct afe_group_tdm group = {
+ 		.version = 1, .group = GROUP, .ports = { PORT, GROUP_OTHER_PORT, PORT_INVALID, PORT_INVALID, PORT_INVALID,
+ 		                                         PORT_INVALID, PORT_INVALID, PORT_INVALID },
+-		.channels = 2, .rate = RATE, .bits = SLOT_BITS, .slots = SLOTS, .slot_bits = SLOT_BITS, .slot_mask = 3,
++		.channels = 2, .rate = RATE, .bits = SLOT_BITS, .slots = tdm_slots, .slot_bits = SLOT_BITS, .slot_mask = 3,
+ 	};
+ 	struct afe_group_enable enable = { GROUP, 1 };
+ 	struct afe_tdm tdm = {
+ 		.version = 1, .channels = 2, .rate = RATE, .bits = PORT_BITS, .data_format = 0, .sync_mode = 0, .sync_source = 1,
+-		.slots = SLOTS, .data_out = 0, .invert_sync = 1, .data_delay = 1, .slot_bits = SLOT_BITS, .slot_mask = 3,
++		.slots = SLOTS, .data_out = 0, .invert_sync = tdm_invert, .data_delay = 1, .slot_bits = SLOT_BITS, .slot_mask = 3,
+ 	};
+ 	struct afe_slot_mapping mapping = { .version = 1, .channels = 2, .bits = PORT_BITS, .align = 0,
+ 		                            .offsets = { 0, 4, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff } };
+@@ -475,14 +479,14 @@
+ 	if (!clock_on) {
+ 		return false;
+ 	}
+-	group_on = afe_service_param("the group 0x9120: ports 0x9020 0x9022, 8 slots of 32 bits (2 used), 48 kHz", AFE_MODULE_GROUP_DEVICE,
++	group_on = afe_service_param("the group 0x9120: ports 0x9020 0x9022, the frame's slots of 32 bits (2 used), 48 kHz", AFE_MODULE_GROUP_DEVICE,
+ 	    AFE_PARAM_ID_GROUP_DEVICE_TDM_CONFIG, &group, sizeof(group)) &&
+ 	    afe_service_param("the group 0x9120, on", AFE_MODULE_GROUP_DEVICE, AFE_PARAM_ID_GROUP_DEVICE_ENABLE, &enable,
+ 	    sizeof(enable));
+ 	if (!group_on) {
+ 		return false;
+ 	}
+-	if (!afe_port_param("the port 0x9020: 2 channels of 32 bits at 48 kHz in slots 0 and 1 of 8, sync 0 1, inverted, delay 1",
++	if (!afe_port_param("the port 0x9020: 2 channels of 32 bits at 48 kHz in slots 0 and 1, sync 0 1, inverted, delay 1",
+ 	    AFE_MODULE_AUDIO_DEV_INTERFACE, AFE_PARAM_ID_TDM_CONFIG, &tdm, sizeof(tdm)) ||
+ 	    !afe_port_param("the port's slots: channels at bytes 0 and 4", AFE_MODULE_TDM, AFE_PARAM_ID_PORT_SLOT_MAPPING_CONFIG,
+ 	    &mapping, sizeof(mapping))) {
+@@ -1620,6 +1624,14 @@
+ void
+ apollo_sound_dsp_up(void)
+ {
++	unsigned slots_arg = 0, invert_arg = 0;
++
++	if (PE_parse_boot_argn("apollo_tdm_slots", &slots_arg, sizeof(slots_arg)) && (slots_arg == 2 || slots_arg == 4 || slots_arg == 8)) {
++		tdm_slots = slots_arg;
++	}
++	if (PE_parse_boot_argn("apollo_tdm_invert", &invert_arg, sizeof(invert_arg))) {
++		tdm_invert = invert_arg != 0;
++	}
+ 	thread_t thread;
+ 
+ 	if (!PE_parse_boot_argn("apollo_audio", &level, sizeof(level)) || level < 2) {
