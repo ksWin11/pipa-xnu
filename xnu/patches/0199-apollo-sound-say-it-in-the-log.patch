@@ -1,0 +1,44 @@
+xnu: 0199 the sound driver says what it feeds and whether the data lines carry it
+
+The amplifiers lock, unmute and run, and iOS plays, but nothing is heard, and the last
+build's notes never reached kern.awlog because they went to the console instead.
+Everything that matters now goes to kern.awlog: the stream coming up, the feeder
+starting, and what the two data lines do once the stream is on.
+
+---
+
+--- a/bsd/dev/sweet_sound.c
++++ b/bsd/dev/sweet_sound.c
+@@ -1293,6 +1293,10 @@
+ 		{
+ 			static uint64_t noted;
+ 
++			if (noted == 0) {
++				apollo_aw882xx_note("the feeder is running");
++			}
++
+ 			if (noted == 0 || now - noted > 2000000) {
+ 				char line[192];
+ 
+@@ -1587,13 +1591,19 @@
+ 	if (!stream_on()) {
+ 		goto out;
+ 	}
++	apollo_aw882xx_note("the stream is up");
+ 	{
+ 		uint32_t dchanges = 0, dones = 0, d1changes = 0, d1ones = 0;
+ 
+ 		pin_activity(134, "the data line (gpio134)", &dchanges, &dones);
+ 		pin_activity(137, "the second data line (gpio137)", &d1changes, &d1ones);
+-		say("apollo sound: the data lines: gpio134 %s (%u changes), gpio137 %s (%u changes)\n", dchanges > 100 ? "carry data" :
+-		    "are still", dchanges, d1changes > 100 ? "carry data" : "are still", d1changes);
++		{
++			char line[192];
++
++			snprintf(line, sizeof(line), "the data lines: gpio134 %s (%u changes), gpio137 %s (%u changes)",
++			    dchanges > 100 ? "carry data" : "are still", dchanges, d1changes > 100 ? "carry data" : "are still", d1changes);
++			apollo_aw882xx_note(line);
++		}
+ 	}
+ 	if (level == 4) {
+ 		thread_t feeder;
