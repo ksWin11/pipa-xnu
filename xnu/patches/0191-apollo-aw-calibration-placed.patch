@@ -1,0 +1,86 @@
+--- a/bsd/dev/sweet_aw882xx.c
++++ b/bsd/dev/sweet_aw882xx.c
+@@ -447,41 +447,6 @@
+ 	return answered;
+ }
+ 
+-/*
+- * (xnu 0190) The chip answers its ID but not its registers, and the value that comes back looks
+- * like the address byte we sent (0x69 for 0x34, 0x6b for 0x35). Before guessing again, try the
+- * timings that could matter, on a register whose value is known, and say which one reads it.
+- */
+-static void
+-calibrate(struct amplifier *a, uint16_t expect)
+-{
+-	static const unsigned halves[] = { 10, 20, 40, 80 };
+-	unsigned good = 0;
+-
+-	for (unsigned stop = 0; stop < 2; stop++) {
+-		for (unsigned sample = 0; sample < 3; sample++) {
+-			for (unsigned h = 0; h < 4; h++) {
+-				uint16_t got = 0;
+-				bool ok;
+-
+-				read_stop_now = stop != 0;
+-				sample_now = sample;
+-				read_half_now = halves[h];
+-				ok = register_read(a->address, AW_ID, &got);
+-				if (ok && got == expect) {
+-					good++;
+-				}
+-				aw_say("apollo aw882xx: calibrate %s: %s, sample %u, half %u us: %s %#06x\n", a->where,
+-				    stop ? "stop+start" : "repeated start", sample, halves[h], ok ? "read" : "no answer", got);
+-			}
+-		}
+-	}
+-	read_stop_now = false;
+-	sample_now = sample_halves;
+-	read_half_now = 0;
+-	aw_say("apollo aw882xx: calibrate %s: %u of 24 timings read the ID\n", a->where, good);
+-}
+-
+ static const char *
+ amplifier_name(uint16_t id)
+ {
+@@ -1048,6 +1013,41 @@
+ 		return true;
+ 	}
+ 	return (*status & SYSST_FAULTS) != 0;
++}
++
++/*
++ * (xnu 0190) The chip answers its ID but not its registers, and the value that comes back looks
++ * like the address byte we sent (0x69 for 0x34, 0x6b for 0x35). Before guessing again, try the
++ * timings that could matter, on a register whose value is known, and say which one reads it.
++ */
++static void
++calibrate(struct amplifier *a, uint16_t expect)
++{
++	static const unsigned halves[] = { 10, 20, 40, 80 };
++	unsigned good = 0;
++
++	for (unsigned stop = 0; stop < 2; stop++) {
++		for (unsigned sample = 0; sample < 3; sample++) {
++			for (unsigned h = 0; h < 4; h++) {
++				uint16_t got = 0;
++				bool ok;
++
++				read_stop_now = stop != 0;
++				sample_now = sample;
++				read_half_now = halves[h];
++				ok = register_read(a->address, AW_ID, &got);
++				if (ok && got == expect) {
++					good++;
++				}
++				aw_say("apollo aw882xx: calibrate %s: %s, sample %u, half %u us: %s %#06x\n", a->where,
++				    stop ? "stop+start" : "repeated start", sample, halves[h], ok ? "read" : "no answer", got);
++			}
++		}
++	}
++	read_stop_now = false;
++	sample_now = sample_halves;
++	read_half_now = 0;
++	aw_say("apollo aw882xx: calibrate %s: %u of 24 timings read the ID\n", a->where, good);
+ }
+ 
+ bool
