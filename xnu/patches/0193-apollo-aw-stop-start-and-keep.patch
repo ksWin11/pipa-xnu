@@ -1,0 +1,59 @@
+--- a/bsd/dev/sweet_aw882xx.c
+
++++ b/bsd/dev/sweet_aw882xx.c
+
+@@ -65,6 +65,7 @@
+
+ static char aw_log[65536];             /* the whole of a prepare, four amplifiers' worth */
+ static size_t aw_log_used;
+ static bool console_log;            /* apollo_aw_console=1: also print where it can block */
++static bool keep;                   /* apollo_aw_keep=1: leave them running when a stream ends */
+ static bool blind;                  /* apollo_aw_blind=1: write and hope, no register is read back (xnu 0192) */
+ 
+ static void
+@@ -259,7 +260,7 @@
+
+ static unsigned sample_halves = 1;
+ static unsigned sample_now = 1;       /* what i2c_bit() uses right now */
+ static unsigned read_half_now;       /* apollo_aw_readhalf while a calibration runs */
+-static bool read_stop_now;           /* stop and start instead of a repeated start */
++static bool read_stop_now = true;    /* (xnu 0193) stop and start, the only way this part answers */
+ static unsigned settle_us = 100;
+ static unsigned read_half_us = 20;   /* apollo_aw_readhalf: the answer comes at 25 kHz by default */
+ 
+@@ -1132,6 +1133,10 @@
+
+ 	if (PE_parse_boot_argn("apollo_aw_blind", &reset_it, sizeof(reset_it))) {
+ 		blind = reset_it != 0;
+ 	}
++	reset_it = 0;
++	if (PE_parse_boot_argn("apollo_aw_keep", &reset_it, sizeof(reset_it))) {
++		keep = reset_it != 0;
++	}
+ 	if (blind) {
+ 		aw_say("apollo aw882xx: blind (apollo_aw_blind=1): the profile is written and the chip is unmuted without a "
+ 		    "single register read back\n");
+@@ -1532,6 +1537,10 @@
+
+ 	if (broken) {
+ 		return;                 /* (already powered down) */
+ 	}
++	if (keep) {
++		aw_say("apollo aw882xx: stop() leaves them running (apollo_aw_keep=1)\n");
++		return;
++	}
+ 	for (unsigned i = 0; i < AMPS; i++) {
+ 		struct amplifier *a = &amplifiers[i];
+ 
+@@ -1574,6 +1583,10 @@
+
+ 		any |= amplifiers[i].started;
+ 	}
+ 	if (!any || pin_page[PIN_SDA] == 0) {
++		return;
++	}
++	if (keep) {
++		aw_say("apollo aw882xx: they are left running (apollo_aw_keep=1)\n");
+ 		return;
+ 	}
+ 	leaving = true;
