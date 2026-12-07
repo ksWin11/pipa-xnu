@@ -1,0 +1,55 @@
+--- a/bsd/dev/hakios.apollo_input.h
++++ b/bsd/dev/hakios.apollo_input.h
+@@ -92,6 +92,7 @@
+ void apollo_aw882xx_stop(void);
+ void apollo_aw882xx_quiesce(void);
+ uint32_t apollo_aw882xx_monitor(bool tell);
++void apollo_aw882xx_note(const char *what);   /* (xnu 0194) one line into the driver's log, from the sound driver */
+ 
+ void apollo_touch_screen(bool on);      /* the display is off or on: the touch chip sleeps or wakes (hakios.apollo_touch.c) */
+ void apollo_cpufreq_screen(bool on);   /* the display off: every core group at its lowest speed (bsd/dev/hakios.apollo_cpufreq.c) */
+--- a/bsd/dev/sweet_aw882xx.c
++++ b/bsd/dev/sweet_aw882xx.c
+@@ -529,7 +529,7 @@
+ 
+ #define VOLUME_LOWEST           (90 * 8)        /* the driver's "mute volume", in eighths of a dB */
+ #define VOLUME_STEP             (6 * 8)
+-#define STATUS_TRIES            10              /* the driver's AW_DEV_SYSST_CHECK_MAX, 2 ms apart */
++#define STATUS_TRIES            50              /* (xnu 0194) 100 ms: the PLL's own lock time is up to 20 ms */
+ 
+ /* Android's configuration file ("ACF", Awinic's format; Linux: sound/soc/codecs/aw88395/aw88395_lib.c) */
+ #define ACF_PROFILE_MUSIC       0
+@@ -1572,6 +1572,13 @@
+ 		a->started = false;
+ 		aw_say("apollo aw882xx: THE AMPLIFIER %s IS POWERED DOWN\n", a->where);
+ 	}
++}
++
++/* (xnu 0194) What the sound driver learned goes into the same log as the amplifiers. */
++void
++apollo_aw882xx_note(const char *what)
++{
++	aw_say("apollo aw882xx: the sound driver says: %s\n", what);
+ }
+ 
+ void
+--- a/bsd/dev/sweet_sound.c
++++ b/bsd/dev/sweet_sound.c
+@@ -1535,13 +1535,17 @@
+ 	announce("the TDM pins (GPIO 133 to 137) to the interface, as Android's active state has them");
+ 	pins_on();
+ 	if (!afe_on()) {
++		apollo_aw882xx_note("the TDM port 0x9020 could not be brought up (AFE)");
+ 		goto out;
+ 	}
++	apollo_aw882xx_note("the TDM port 0x9020 is up (the AFE answered)");
+ 	sleep_ms(20);
+ 	pin_activity(133, "the bit clock (gpio133)", &changes, &ones);
+ 	pin_activity(135, "the frame sync (gpio135)", &sync_changes, &sync_ones);
+ 	say("apollo sound: %s\n", changes > 100 && sync_changes > 4 ? "THE TDM CLOCK AND FRAME SYNC RUN at the pins" :
+ 	    "THE PINS DO NOT SHOW A RUNNING TDM CLOCK");
++	apollo_aw882xx_note(changes > 100 && sync_changes > 4 ? "the TDM clock and frame sync run at gpio133 and gpio135" :
++	    "the pins show no running TDM clock");
+ 	if (level == 1) {
+ 		sleep_ms(seconds * 1000);
+ 		ok = true;
