@@ -1,0 +1,70 @@
+xnu: 0197 do not wait for the boost before the first sound
+
+With the 2-slot frame the AW88261's PLL locks (status 0x0011), but the driver then
+waited for 0x0311, the boost and slow-start bits, which only set once the part is
+driving a real signal.  They are reported now and not waited for unless
+apollo_aw_strict=1 asks.
+
+---
+
+--- a/bsd/dev/sweet_aw882xx.c
++++ b/bsd/dev/sweet_aw882xx.c
+@@ -67,6 +67,7 @@
+ static bool console_log;            /* apollo_aw_console=1: also print where it can block */
+ static bool keep;                   /* apollo_aw_keep=1: leave them running when a stream ends */
+ static bool blind;                  /* apollo_aw_blind=1: write and hope, no register is read back (xnu 0192) */
++static bool strict;                 /* apollo_aw_strict=1: also wait for boost and slow-start in the status (xnu 0197) */
+ 
+ static void
+ aw_say(const char *format, ...)
+@@ -1137,6 +1138,10 @@
+ 	if (PE_parse_boot_argn("apollo_aw_keep", &reset_it, sizeof(reset_it))) {
+ 		keep = reset_it != 0;
+ 	}
++	reset_it = 0;
++	if (PE_parse_boot_argn("apollo_aw_strict", &reset_it, sizeof(reset_it))) {
++		strict = reset_it != 0;
++	}
+ 	if (blind) {
+ 		aw_say("apollo aw882xx: blind (apollo_aw_blind=1): the profile is written and the chip is unmuted without a "
+ 		    "single register read back\n");
+@@ -1331,17 +1336,29 @@
+ 		}
+ 		wait_ms(1);
+ 		if (!blind) {
+-			for (tries = 0; tries < STATUS_TRIES; tries++) {
+-				if (faulty(a, &status)) {
+-					break;
++			/* (xnu 0197) The PLL and the bit clock are what the part needs to play; the boost (bit 9) and the
++			 * slow start (bit 8) only settle once the part is loud, and Android's own driver passes this gate on
++			 * real boards with 0x0311. Here they read 0x0011, so they are reported and not waited for unless
++			 * apollo_aw_strict=1 says so.
++			 */
++			if (strict) {
++				for (tries = 0; tries < STATUS_TRIES; tries++) {
++					if (faulty(a, &status)) {
++						break;
++					}
++					if ((status & SYSST_CHECK) == SYSST_CHECK) {
++						break;
++					}
++					wait_ms(2);
+ 				}
+-				if ((status & SYSST_CHECK) == SYSST_CHECK) {
+-					break;
+-				}
+-				wait_ms(2);
+-			}
+-			aw_say("apollo aw882xx: the amplifier %s: status %#06x\n", a->where, status);
+-			if ((status & SYSST_FAULTS) != 0 || (status & SYSST_CHECK) != SYSST_CHECK) {
++			} else if (!get(a, AW_SYSST, &status)) {
++				power_down_now("the status could not be read");
++				return false;
++			}
++			aw_say("apollo aw882xx: the amplifier %s: status %#06x: %s\n", a->where, status,
++			    (status & SYSST_CHECK) == SYSST_CHECK ? "clock, PLL, boost and slow start all set" :
++			    "clock and PLL set, boost and slow start not (apollo_aw_strict=1 waits for them)");
++			if ((status & SYSST_FAULTS) != 0 || (strict && (status & SYSST_CHECK) != SYSST_CHECK)) {
+ 				power_down_now((status & SYSST_FAULTS) ? "an amplifier reports a fault" : "an amplifier's status is "
+ 				    "not as the driver wants it");
+ 				return false;
