@@ -1,0 +1,67 @@
+--- a/bsd/dev/sweet_aw882xx.c
++++ b/bsd/dev/sweet_aw882xx.c
+@@ -499,6 +499,9 @@
+ #define AW_VSNDAT               0x25
+ #define AW_DBGCTRL              0x14
+ #define AW_VSNTM1               0x50
++#define AW_PLLCTRL1             0x54             /* (xnu 0195) bit 14: the CCO bypassed, or its divided output */
++#define AW_I2SCAPCNT            0x27             /* (xnu 0195) counts the clocks the chip's I2S has seen */
++#define PLLCTRL1_CCO_MUX        (1u << 14)
+ #define AW_EFRH4                0x78
+ #define AW_EFRH3                0x79
+ #define AW_EFRL4                0x7c
+@@ -1294,6 +1297,7 @@
+ 		struct amplifier *a = &amplifiers[i];
+ 		uint16_t status = 0, interrupts = 0;
+ 		unsigned tries;
++		bool locked = false;
+ 
+ 		if (broken || !a->prepared) {
+ 			return false;
+@@ -1314,13 +1318,44 @@
+ 					return false;
+ 				}
+ 				if ((status & SYSST_PLL_CHECK) == SYSST_PLL_CHECK) {
++					locked = true;
+ 					break;
+ 				}
+ 				wait_ms(2);
+ 			}
+-			aw_say("apollo aw882xx: the amplifier %s: status %#06x: its PLL %s\n", a->where, status, tries < STATUS_TRIES ?
++			if (!locked) {
++				/* (xnu 0195) Awinic's own driver does not give up when the bypassed CCO does not lock: it
++				   switches the CCO to its divided output and asks again (aw88261_device.c,
++				   aw_dev_check_mode2_pll()). Ask the chip the same way, and show both answers. */
++				uint16_t pll = 0, caps = 0, check = 0;
++
++				if (get(a, AW_I2SCAPCNT, &caps)) {
++					aw_say("apollo aw882xx: the amplifier %s: the clock counter reads %#06x\n", a->where, caps);
++				}
++				if (get(a, AW_PLLCTRL1, &pll)) {
++					aw_say("apollo aw882xx: the amplifier %s: PLLCTRL1 %#06x, the CCO %s\n", a->where, pll,
++					    (pll & PLLCTRL1_CCO_MUX) ? "bypassed" : "already divided");
++					if (!put(a, AW_PLLCTRL1, (uint16_t)(pll & ~PLLCTRL1_CCO_MUX))) {
++						aw_say("apollo aw882xx: the amplifier %s: the CCO could not be divided\n", a->where);
++					}
++					for (tries = 0; tries < 20; tries++) {
++						wait_ms(2);
++						if (get(a, AW_SYSST, &check) && (check & SYSST_PLL_CHECK) == SYSST_PLL_CHECK) {
++							locked = true;
++							status = check;
++							break;
++						}
++					}
++					aw_say("apollo aw882xx: the amplifier %s: divided CCO: status %#06x: %s\n", a->where, check,
++					    locked ? "THE PLL IS LOCKED THERE" : "still no clock");
++					if (!locked && !put(a, AW_PLLCTRL1, (uint16_t)(pll | PLLCTRL1_CCO_MUX))) {
++						aw_say("apollo aw882xx: the amplifier %s: the CCO could not be bypassed again\n", a->where);
++					}
++				}
++			}
++			aw_say("apollo aw882xx: the amplifier %s: status %#06x: its PLL %s\n", a->where, status, locked ?
+ 			    "IS LOCKED to the bit clock" : "DOES NOT LOCK: no clock?");
+-			if (tries == STATUS_TRIES) {
++			if (!locked) {
+ 				power_down_now("an amplifier's PLL does not lock");
+ 				return false;
+ 			}
