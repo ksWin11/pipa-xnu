@@ -1,0 +1,92 @@
+xnu: 0198 let the feeder and the data pins say what reaches the amplifiers
+
+The amplifiers now run and are unmuted, and iOS plays, but nothing is heard.  The
+feeder notes its counts and the loudest sample of its last period into kern.awlog
+every two seconds, the two data lines are looked at after the stream is up, and an
+amplifier that was not prepared says so instead of ending the whole start.
+
+---
+
+--- a/bsd/dev/sweet_sound.c
++++ b/bsd/dev/sweet_sound.c
+@@ -1192,6 +1192,8 @@
+ }
+ 
+ /* A period from the ring, the rest of it silence; how many frames came from the ring. */
++static int last_peak;                /* (xnu 0198) the loudest sample of the last period filled */
++
+ static uint32_t
+ period_fill_ios(unsigned period)
+ {
+@@ -1214,6 +1216,21 @@
+ 		apollo_audio_record_fed(samples, n);
+ 	}
+ 	guard_periods++;
++	{
++		int peak = 0;
++
++		for (uint32_t i = 0; i < PERIOD_FRAMES * 2; i++) {
++			int v = samples[i];
++
++			if (v < 0) {
++				v = -v;
++			}
++			if (v > peak) {
++				peak = v;
++			}
++		}
++		last_peak = peak;
++	}
+ 	for (vm_offset_t line = (vm_offset_t)samples; line < (vm_offset_t)samples + PERIOD_BYTES; line += 64) {
+ 		__asm__ volatile ("dc cvac, %0" : : "r" (line));
+ 	}
+@@ -1273,6 +1290,18 @@
+ 		}
+ 		was_on = guard_on;
+ 		now = now_us();
++		{
++			static uint64_t noted;
++
++			if (noted == 0 || now - noted > 2000000) {
++				char line[192];
++
++				noted = now;
++				snprintf(line, sizeof(line), "the feeder: %u periods out, %u frames from iOS, %u short; the last period's peak %d; "
++				    "the ring at most %u frames", sent, fed_frames, short_periods, last_peak, most_ring);
++				apollo_aw882xx_note(line);
++			}
++		}
+ 		if (back != 0) {
+ 			OSBitAndAtomic(~back, &returned);
+ 			at_dsp &= ~back;
+@@ -1554,6 +1583,14 @@
+ 	if (!stream_on()) {
+ 		goto out;
+ 	}
++	{
++		uint32_t dchanges = 0, dones = 0, d1changes = 0, d1ones = 0;
++
++		pin_activity(134, "the data line (gpio134)", &dchanges, &dones);
++		pin_activity(137, "the second data line (gpio137)", &d1changes, &d1ones);
++		say("apollo sound: the data lines: gpio134 %s (%u changes), gpio137 %s (%u changes)\n", dchanges > 100 ? "carry data" :
++		    "are still", dchanges, d1changes > 100 ? "carry data" : "are still", d1changes);
++	}
+ 	if (level == 4) {
+ 		thread_t feeder;
+ 
+--- a/bsd/dev/sweet_aw882xx.c
++++ b/bsd/dev/sweet_aw882xx.c
+@@ -1300,8 +1300,12 @@
+ 		uint16_t status = 0, interrupts = 0;
+ 		unsigned tries;
+ 
+-		if (broken || !a->prepared) {
++		if (broken) {
+ 			return false;
++		}
++		if (!a->prepared) {
++			aw_say("apollo aw882xx: the amplifier %s: not prepared, it is left alone\n", a->where);
++			continue;
+ 		}
+ 		aw_say("apollo aw882xx: the amplifier %s: power-down off\n", a->where);
+ 		a->started = true;
