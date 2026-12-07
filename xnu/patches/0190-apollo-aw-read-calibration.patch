@@ -1,0 +1,110 @@
+--- a/bsd/dev/sweet_aw882xx.c
++++ b/bsd/dev/sweet_aw882xx.c
+@@ -256,6 +256,9 @@
+ static bool verbose;                 /* apollo_aw_verbose=1: a line for every register of the profile */
+ static int scl_drive;
+ static unsigned sample_halves = 1;
++static unsigned sample_now = 1;       /* what i2c_bit() uses right now */
++static unsigned read_half_now;       /* apollo_aw_readhalf while a calibration runs */
++static bool read_stop_now;           /* stop and start instead of a repeated start */
+ static unsigned settle_us = 100;
+ static unsigned read_half_us = 20;   /* apollo_aw_readhalf: the answer comes at 25 kHz by default */
+ 
+@@ -321,7 +324,7 @@
+ 		half_bit();             /* (a device may hold the clock low until it is ready) */
+ 	}
+ 	half_bit();
+-	for (unsigned later = 0; later < sample_halves; later++) {
++	for (unsigned later = 0; later < sample_now; later++) {
+ 		half_bit();
+ 	}
+ 	in = level(PIN_SDA);
+@@ -405,6 +408,10 @@
+ 	i2c_start();
+ 	answered = i2c_write((uint8_t)(address << 1)) && i2c_write(reg);
+ 	if (answered) {
++		if (read_stop_now) {
++			i2c_stop();
++			spin_us(50);
++		}
+ 		i2c_start();
+ 		answered = i2c_write((uint8_t)(address << 1 | 1));
+ 	}
+@@ -412,7 +419,7 @@
+ 		unsigned was = half_us;
+ 
+ 		spin_us(settle_us);     /* the part turns the register into a byte pair */
+-		half_us = read_half_us; /* 25 kHz for the answer: at 100 kHz it was not driven in time */
++		half_us = read_half_now ? read_half_now : read_half_us; /* 25 kHz by default */
+ 		*value = (uint16_t)(i2c_read(true) << 8);
+ 		*value |= i2c_read(false);
+ 		half_us = was;
+@@ -438,6 +445,41 @@
+ 	i2c_stop();
+ 	bus_give_back();
+ 	return answered;
++}
++
++/*
++ * (xnu 0190) The chip answers its ID but not its registers, and the value that comes back looks
++ * like the address byte we sent (0x69 for 0x34, 0x6b for 0x35). Before guessing again, try the
++ * timings that could matter, on a register whose value is known, and say which one reads it.
++ */
++static void
++calibrate(struct amplifier *a, uint16_t expect)
++{
++	static const unsigned halves[] = { 10, 20, 40, 80 };
++	unsigned good = 0;
++
++	for (unsigned stop = 0; stop < 2; stop++) {
++		for (unsigned sample = 0; sample < 3; sample++) {
++			for (unsigned h = 0; h < 4; h++) {
++				uint16_t got = 0;
++				bool ok;
++
++				read_stop_now = stop != 0;
++				sample_now = sample;
++				read_half_now = halves[h];
++				ok = register_read(a->address, AW_ID, &got);
++				if (ok && got == expect) {
++					good++;
++				}
++				aw_say("apollo aw882xx: calibrate %s: %s, sample %u, half %u us: %s %#06x\n", a->where,
++				    stop ? "stop+start" : "repeated start", sample, halves[h], ok ? "read" : "no answer", got);
++			}
++		}
++	}
++	read_stop_now = false;
++	sample_now = sample_halves;
++	read_half_now = 0;
++	aw_say("apollo aw882xx: calibrate %s: %u of 24 timings read the ID\n", a->where, good);
+ }
+ 
+ static const char *
+@@ -1129,15 +1171,23 @@
+ 			}
+ 			half_us = 5;
+ 			if (!answered) {
+-				aw_say("apollo aw882xx: %s gives no chip ID after %u tries: left alone\n", a->where, tries);
+-				power_down_now("an amplifier does not answer");
+-				return false;
++				aw_say("apollo aw882xx: %s gives no chip ID after %u tries: skipped, the others carry on\n",
++				    a->where, tries);
++				a->prepared = false;
++				continue;
+ 			}
+ 			if (t != 0) {
+ 				aw_say("apollo aw882xx: the amplifier %s answered on try %u\n", a->where, t + 1);
+ 			}
+ 		}
+ 		aw_say("apollo aw882xx: the amplifier %s: chip ID %#06x, %s\n", a->where, id, amplifier_name(id));
++		{
++			unsigned cal = 0;
++
++			if (PE_parse_boot_argn("apollo_aw_cal", &cal, sizeof(cal)) && cal != 0) {
++				calibrate(a, id);
++			}
++		}
+ 		if (!known_id(id)) {
+ 			aw_say("apollo aw882xx: the amplifier %s: %#06x is no amplifier of this family: left alone\n", a->where, id);
+ 			return false;
