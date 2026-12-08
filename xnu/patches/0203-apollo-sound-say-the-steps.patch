@@ -1,0 +1,61 @@
+--- a/bsd/dev/sweet_sound.c
++++ b/bsd/dev/sweet_sound.c
+@@ -174,6 +174,7 @@
+ announce(const char *what)
+ {
+ 	say("apollo sound: %s\n", what);
++	apollo_aw882xx_note(what);
+ 	if (pause_ms) {
+ 		sleep_ms(pause_ms);
+ 	}
+@@ -329,11 +330,15 @@
+ 	snprintf(last_write, sizeof(last_write), "sent %s (opcode %#x)", what, opcode);
+ 	if (!apollo_adsp_apr(service, port, 0, opcode, payload, length, APR_WAIT_MS, answer)) {
+ 		say("apollo sound: %s (opcode %#x to service %u, port %#x): NO ANSWER\n", what, opcode, service, port);
++		apollo_aw882xx_note(what);
+ 		return false;
+ 	}
+ 	if (answer->opcode == APR_BASIC_RSP_RESULT && answer->words[0] == opcode) {
+ 		say("apollo sound: %s: %s%s\n", what, answer->words[1] == 0 ? "done" : "REFUSED: ", answer->words[1] == 0 ? "" :
+ 		    dsp_error(answer->words[1]));
++		if (answer->words[1] != 0) {
++			apollo_aw882xx_note(what);
++		}
+ 		return answer->words[1] == 0 && wanted == 0;
+ 	}
+ 	if (wanted != 0 && answer->opcode == wanted) {
+@@ -368,6 +373,7 @@
+ #define CLOCK_INVERT_COUPLE_NO  4
+ #define RATE                    48000
+ #define SLOTS                   8               /* Android's frame: 8 slots of 32 bits */
++static unsigned tdm_data_out = 1;     /* xnu 0203: the port drives the data line (apollo_tdm_dataout=0 stops it) */
+ static unsigned tdm_slots = 2;          /* xnu 0196: the frame is 2 slots unless apollo_tdm_slots says otherwise: 8
+                                          * slots of 32 bits make a 12.288 MHz bit clock, and the amplifier's clock
+                                          * detector wants an I2S frame's 3.072 MHz */
+@@ -468,7 +474,7 @@
+ 	struct afe_group_enable enable = { tdm_group, 1 };
+ 	struct afe_tdm tdm = {
+ 		.version = 1, .channels = 2, .rate = RATE, .bits = PORT_BITS, .data_format = 0, .sync_mode = 0, .sync_source = 1,
+-		.slots = SLOTS, .data_out = 0, .invert_sync = tdm_invert, .data_delay = 1, .slot_bits = SLOT_BITS, .slot_mask = 3,
++		.slots = SLOTS, .data_out = tdm_data_out, .invert_sync = tdm_invert, .data_delay = 1, .slot_bits = SLOT_BITS, .slot_mask = 3,
+ 	};
+ 	struct afe_slot_mapping mapping = { .version = 1, .channels = 2, .bits = PORT_BITS, .align = 0,
+ 		                            .offsets = { 0, 4, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff } };
+@@ -1701,13 +1707,16 @@
+ void
+ apollo_sound_dsp_up(void)
+ {
+-	unsigned slots_arg = 0, invert_arg = 0;
++	unsigned slots_arg = 0, invert_arg = 0, dataout_arg = 0;
+ 
+ 	if (PE_parse_boot_argn("apollo_tdm_slots", &slots_arg, sizeof(slots_arg)) && (slots_arg == 2 || slots_arg == 4 || slots_arg == 8)) {
+ 		tdm_slots = slots_arg;
+ 	}
+ 	if (PE_parse_boot_argn("apollo_tdm_invert", &invert_arg, sizeof(invert_arg))) {
+ 		tdm_invert = invert_arg != 0;
++	}
++	if (PE_parse_boot_argn("apollo_tdm_dataout", &dataout_arg, sizeof(dataout_arg))) {
++		tdm_data_out = dataout_arg != 0;
+ 	}
+ 	{
+ 		unsigned port_arg = 0, group_arg = 0, port2_arg = 0;
