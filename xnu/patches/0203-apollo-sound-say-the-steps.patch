@@ -8,6 +8,17 @@
  	if (pause_ms) {
  		sleep_ms(pause_ms);
  	}
+@@ -241,8 +242,8 @@
+ } tdm_pins[] = {
+ 	{ 133, "gpio133 (bit clock)", CFG_MI2S2 | CFG_8MA | CFG_OUTPUT, 2 },
+ 	{ 135, "gpio135 (frame sync)", CFG_MI2S2 | CFG_8MA | CFG_OUTPUT, 2 },
+-	{ 134, "gpio134 (data in)", CFG_MI2S2 | CFG_8MA, 0 },
+-	{ 137, "gpio137 (data out)", CFG_MI2S2_DATA1 | CFG_8MA, 0 },
++	{ 134, "gpio134 (data in)", CFG_MI2S2 | CFG_8MA | CFG_OUTPUT, 2 },
++	{ 137, "gpio137 (data out)", CFG_MI2S2_DATA1 | CFG_8MA | CFG_OUTPUT, 2 },
+ };
+ #define TDM_PINS                (sizeof(tdm_pins) / sizeof(tdm_pins[0]))
+ static uint32_t found_cfg[TDM_PINS], found_io[TDM_PINS];
 @@ -329,11 +330,15 @@
  	snprintf(last_write, sizeof(last_write), "sent %s (opcode %#x)", what, opcode);
  	if (!apollo_adsp_apr(service, port, 0, opcode, payload, length, APR_WAIT_MS, answer)) {
