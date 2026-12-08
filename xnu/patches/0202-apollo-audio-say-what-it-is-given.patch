@@ -1,0 +1,44 @@
+xnu: 0202 let the audio device say what iOS gives it
+
+The feeder sees nothing but zeros in what it is given, so the device itself now counts
+the writes, the frames and the loudest sample, every two seconds, into the amplifier
+driver's log.
+
+---
+
+--- a/bsd/dev/sweet_audio.c
++++ b/bsd/dev/sweet_audio.c
+@@ -181,6 +181,10 @@
+ {
+ }
+ 
++static uint64_t given_frames;             /* (xnu 0202) what iOS has written, and the loudest of it */
++static uint32_t given_writes, given_peak, given_sound_writes;
++static uint64_t given_last_us;
++
+ static void
+ audio_play(const int16_t *frames, uint32_t count)
+ {
+@@ -213,6 +217,22 @@
+ 	}
+ 	if (loudest > stretch_peak) {
+ 		stretch_peak = loudest;
++	}
++	given_writes++;
++	given_frames += count;
++	if (loudest > given_peak) {
++		given_peak = loudest;
++	}
++	if (loudest > SILENCE) {
++		given_sound_writes++;
++	}
++	if (given_last_us == 0 || now_us() - given_last_us > 2000000) {
++		char line[160];
++
++		given_last_us = now_us();
++		snprintf(line, sizeof(line), "the audio device: %u writes, %llu frames, %u of them with sound, the loudest %u of 32768",
++		    given_writes, given_frames, given_sound_writes, given_peak);
++		apollo_aw882xx_note(line);
+ 	}
+ 	if (!report_armed && report_call != NULL) {
+ 		report_armed = true;
