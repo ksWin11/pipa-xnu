@@ -1,0 +1,53 @@
+--- a/bsd/dev/sweet_sound.c
++++ b/bsd/dev/sweet_sound.c
+@@ -295,6 +295,22 @@
+ 	say("apollo sound: %s: %u changes and %u ones in %u reads (%llu us)\n", name, *changes, *ones, reads, now_us() - began);
+ }
+ 
++/* (xnu 0206) The same reading, taken while the tone plays: the port either drives the data line or it does not. */
++static void
++tone_lines_thread(__unused void *parameter, __unused wait_result_t result)
++{
++	uint32_t changes = 0, ones = 0, changes2 = 0, ones2 = 0;
++	char line[192];
++
++	sleep_ms(500);
++	pin_activity(134, "the data line while the tone plays (gpio134)", &changes, &ones);
++	pin_activity(137, "the second data line while the tone plays (gpio137)", &changes2, &ones2);
++	snprintf(line, sizeof(line), "while the tone plays: gpio134 %s (%u changes), gpio137 %s (%u changes)",
++	    changes > 100 ? "carries data" : "is still", changes, changes2 > 100 ? "carries data" : "is still", changes2);
++	apollo_aw882xx_note(line);
++	thread_terminate(current_thread());
++}
++
+ /* ---- APR ------------------------------------------------------------------------------------------- */
+ 
+ #define APR_SVC_AFE             4
+@@ -1084,6 +1100,13 @@
+ 		    amplifiers ? "" : " (the amplifiers off: nothing to hear)");
+ 		if (amplifiers) {
+ 			say("apollo sound: the amplifiers' status looked at %u times while it played\n", healthy_looks);
++		}
++		{
++			char line[192];
++
++			snprintf(line, sizeof(line), "the tone: %u periods written, %u given back (%u errors), %u underflows, "
++			    "%llu frames a second", sent, done, write_errors, underflows, us ? frames * 1000000 / us : 0);
++			apollo_aw882xx_note(line);
+ 		}
+ 	}
+ 	return ok;
+@@ -1690,6 +1713,13 @@
+ 		say("apollo sound: THE TONE PLAYS NOW for %u s: 1 kHz at -20 dBFS, both speakers, %u.%03u dB under Android's level\n",
+ 		    seconds, below / 8, below % 8 * 125);
+ 	}
++	if (level >= 3) {
++		thread_t watcher;
++
++		if (kernel_thread_start(tone_lines_thread, NULL, &watcher) == KERN_SUCCESS) {
++			thread_deallocate(watcher);
++		}
++	}
+ 	say_when("the tone begins");
+ 	ok = play(seconds * 1000, level >= 3);
+ 	say_when("the tone has ended");
