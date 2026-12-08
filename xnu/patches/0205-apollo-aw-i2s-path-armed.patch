@@ -1,0 +1,45 @@
+--- a/bsd/dev/sweet_aw882xx.c
++++ b/bsd/dev/sweet_aw882xx.c
+@@ -493,6 +493,7 @@
+ #define AW_SYSCTRL              0x04
+ #define AW_SYSCTRL2             0x05            /* [9:0] the volume, attenuation: [9:6] 6 dB steps, [5:0] eighths of a dB */
+ #define AW_I2SCTRL3             0x08
++#define AW_I2SCFG1              0x13            /* (xnu 0205) Awinic's driver arms the I2S path here */
+ #define AW_VBAT                 0x21            /* [9:0] the battery's voltage as the amplifier sees it: x 6025 / 1023 mV */
+ #define AW_TEMP                 0x22            /* [9:0] the amplifier's temperature, degrees Celsius, two's complement */
+ #define AW_PVDD                 0x23            /* [9:0] its boosted supply */
+@@ -513,6 +514,7 @@
+ #define SYSCTRL_HMUTE           (1u << 8)
+ #define SYSCTRL_ULS_HMUTE       (1u << 14)
+ #define I2SCTRL3_TXEN           (1u << 6)
++#define I2SCFG1_TXEN            (1u << 6)
+ #define DBGCTRL_EF_OR           (1u << 3)       /* the fuses' two copies are or-ed; else and-ed */
+ #define SYSINTM_DEFAULT         0xffff
+ 
+@@ -1300,7 +1302,7 @@
+ {
+ 	for (unsigned i = 0; i < AMPS; i++) {
+ 		struct amplifier *a = &amplifiers[i];
+-		uint16_t status = 0, interrupts = 0;
++		uint16_t status = 0, interrupts = 0, cfg1 = 0;
+ 		unsigned tries;
+ 		bool locked = false;
+ 
+@@ -1403,6 +1405,17 @@
+ 				return false;
+ 			}
+ 		}
++		/* (xnu 0205) Awinic sets I2SCFG1's TXEN (0x13, bit 6) after the PLL and the status check, before the
++		 * part is unmuted (aw88261_device.c: aw88261_dev_i2s_tx_enable() in aw88261_dev_start()). This driver
++		 * only ever touched I2SCTRL3 (0x08), so the I2S path stayed shut. */
++		if (!get(a, AW_I2SCFG1, &cfg1)) {
++			cfg1 = 0;
++		}
++		if (!put(a, AW_I2SCFG1, (uint16_t)(cfg1 | I2SCFG1_TXEN))) {
++			return false;
++		}
++		aw_say("apollo aw882xx: the amplifier %s: the I2S path is armed (0x13 %#06x)\n", a->where,
++		    (uint16_t)(cfg1 | I2SCFG1_TXEN));
+ 		if (!put(a, AW_I2SCTRL3, a->i2sctrl3) ||        /* the feedback on, as the profile has it */
+ 		    !sysctrl(a, SYSCTRL_ULS_HMUTE, false) || !sysctrl(a, SYSCTRL_HMUTE, false)) {
+ 			return false;
