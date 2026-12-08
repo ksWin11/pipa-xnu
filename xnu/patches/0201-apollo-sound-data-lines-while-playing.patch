@@ -1,0 +1,37 @@
+xnu: 0201 let the feeder watch the data lines while it feeds
+
+The data lines were looked at once, before the feeder started, so a still reading then
+says nothing about the sound. The feeder now counts their changes every time it speaks,
+and says so whenever there are any.
+
+---
+
+--- a/bsd/dev/sweet_sound.c
++++ b/bsd/dev/sweet_sound.c
+@@ -1193,6 +1193,7 @@
+ 
+ /* A period from the ring, the rest of it silence; how many frames came from the ring. */
+ static int last_peak;                /* (xnu 0198) the loudest sample of the last period filled */
++static uint32_t data_changes_seen;   /* (xnu 0201) the data lines' changes seen by the feeder */
+ 
+ static uint32_t
+ period_fill_ios(unsigned period)
+@@ -1313,6 +1314,18 @@
+ 				char line[192];
+ 
+ 				noted = now;
++				{
++					uint32_t dch = 0, don = 0, d1ch = 0, d1on = 0;
++
++					pin_activity(134, "the data line (gpio134)", &dch, &don);
++					pin_activity(137, "the second data line (gpio137)", &d1ch, &d1on);
++					if (dch > 100 || d1ch > 100 || data_changes_seen != 0) {
++						snprintf(line, sizeof(line), "the feeder: the data lines: gpio134 %u changes, gpio137 %u changes; %u periods out, peak %d",
++						    dch, d1ch, sent, last_peak);
++						apollo_aw882xx_note(line);
++						data_changes_seen = dch + d1ch;
++					}
++				}
+ 				snprintf(line, sizeof(line), "the feeder: %u periods out, %u frames from iOS, %u short; the last period's peak %d; "
+ 				    "the ring at most %u frames", sent, fed_frames, short_periods, last_peak, most_ring);
+ 				apollo_aw882xx_note(line);
