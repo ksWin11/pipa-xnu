@@ -1,0 +1,11 @@
+--- a/bsd/dev/sweet_sound.c
++++ b/bsd/dev/sweet_sound.c
+@@ -474,7 +474,7 @@
+ 	struct afe_group_enable enable = { tdm_group, 1 };
+ 	struct afe_tdm tdm = {
+ 		.version = 1, .channels = 2, .rate = RATE, .bits = PORT_BITS, .data_format = 0, .sync_mode = 0, .sync_source = 1,
+-		.slots = SLOTS, .data_out = tdm_data_out, .invert_sync = tdm_invert, .data_delay = 1, .slot_bits = SLOT_BITS, .slot_mask = 3,
++		.slots = tdm_slots, .data_out = tdm_data_out, .invert_sync = tdm_invert, .data_delay = 1, .slot_bits = SLOT_BITS, .slot_mask = 3,
+ 	};
+ 	struct afe_slot_mapping mapping = { .version = 1, .channels = 2, .bits = PORT_BITS, .align = 0,
+ 		                            .offsets = { 0, 4, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff } };
