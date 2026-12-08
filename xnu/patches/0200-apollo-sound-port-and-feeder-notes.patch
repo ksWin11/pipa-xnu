@@ -1,0 +1,144 @@
+xnu: 0200 let the TDM port be chosen at boot, and let the feeder say how it starts
+
+The stream comes up and the bit clock runs, but no data ever reaches the data lines and
+the feeder's own notes never appear, so the feeder is stuck before its first loop.
+The port and group can now be chosen with apollo_tdm_port/apollo_tdm_group (TERT_TDM_TX
+is 0x9021 in group 0x9121, Android's amp-side port), and the feeder says when its thread
+starts, whether its first writes go out, and when they do.
+
+---
+
+--- a/bsd/dev/sweet_sound.c
++++ b/bsd/dev/sweet_sound.c
+@@ -360,9 +360,9 @@
+ #define AFE_MODULE_CLOCK_SET                    0x0001028fu
+ #define AFE_PARAM_ID_CLOCK_SET                  0x00010290u
+ 
+-#define PORT                    0x9020          /* TERT_TDM_RX_0 */
+-#define GROUP                   0x9120          /* TERT_TDM_RX */
+-#define GROUP_OTHER_PORT        0x9022
++static unsigned tdm_port = 0x9020;      /* xnu 0200: TERT_TDM_RX_0; apollo_tdm_port=0x9021 is TERT_TDM_TX_0 */
++static unsigned tdm_group = 0x9120;     /* TERT_TDM_RX; apollo_tdm_group=0x9121 is the TX group */
++static unsigned tdm_port2 = 0x9022;     /* the group's second port */
+ #define PORT_INVALID            0xffff
+ #define CLOCK_TER_TDM_IBIT      0x204           /* q6afe: TER_TDM_IBIT */
+ #define CLOCK_INVERT_COUPLE_NO  4
+@@ -437,7 +437,7 @@
+ 	struct afe_param *p = (struct afe_param *)(packet + 16);
+ 
+ 	bzero(packet, sizeof(packet));
+-	*(uint16_t *)packet = PORT;
++	*(uint16_t *)packet = tdm_port;
+ 	*(uint16_t *)(packet + 2) = (uint16_t)(sizeof(*p) + size);
+ 	p->module = module;
+ 	p->param = param;
+@@ -461,18 +461,18 @@
+ afe_on(void)
+ {
+ 	struct afe_group_tdm group = {
+-		.version = 1, .group = GROUP, .ports = { PORT, GROUP_OTHER_PORT, PORT_INVALID, PORT_INVALID, PORT_INVALID,
++		.version = 1, .group = tdm_group, .ports = { tdm_port, tdm_port2, PORT_INVALID, PORT_INVALID, PORT_INVALID,
+ 		                                         PORT_INVALID, PORT_INVALID, PORT_INVALID },
+ 		.channels = 2, .rate = RATE, .bits = SLOT_BITS, .slots = tdm_slots, .slot_bits = SLOT_BITS, .slot_mask = 3,
+ 	};
+-	struct afe_group_enable enable = { GROUP, 1 };
++	struct afe_group_enable enable = { tdm_group, 1 };
+ 	struct afe_tdm tdm = {
+ 		.version = 1, .channels = 2, .rate = RATE, .bits = PORT_BITS, .data_format = 0, .sync_mode = 0, .sync_source = 1,
+ 		.slots = SLOTS, .data_out = 0, .invert_sync = tdm_invert, .data_delay = 1, .slot_bits = SLOT_BITS, .slot_mask = 3,
+ 	};
+ 	struct afe_slot_mapping mapping = { .version = 1, .channels = 2, .bits = PORT_BITS, .align = 0,
+ 		                            .offsets = { 0, 4, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff } };
+-	uint16_t start[2] = { PORT, 0 };
++	uint16_t start[2] = { tdm_port, 0 };
+ 
+ 	announce("the DSP is asked for the TDM interface's bit clock, the group, the port and its start (AFE)");
+ 	clock_on = afe_clock(true);
+@@ -499,8 +499,8 @@
+ static void
+ afe_off(void)
+ {
+-	uint16_t stop[2] = { PORT, 0 };
+-	struct afe_group_enable disable = { GROUP, 0 };
++	uint16_t stop[2] = { tdm_port, 0 };
++	struct afe_group_enable disable = { tdm_group, 0 };
+ 
+ 	if (port_on) {
+ 		command("the port 0x9020, stopped", APR_SVC_AFE, 0, AFE_PORT_CMD_DEVICE_STOP, stop, sizeof(stop), 0, NULL);
+@@ -887,7 +887,7 @@
+ 		uint16_t channels, bits;
+ 		uint32_t rate;
+ 		uint8_t map[8];
+-	} __attribute__((packed)) open = { 0, ADM_PATH_PLAYBACK, PORT, 0xffff, ADM_TOPOLOGY_NONE, 2, ADM_BITS, RATE,
++	} __attribute__((packed)) open = { 0, ADM_PATH_PLAYBACK, tdm_port, 0xffff, ADM_TOPOLOGY_NONE, 2, ADM_BITS, RATE,
+ 		                           { PCM_CHANNEL_FL, PCM_CHANNEL_FR } };
+ 	struct {
+ 		uint32_t matrix, sessions;
+@@ -917,7 +917,7 @@
+ 	mapped = true;
+ 	map_handle = answer.words[0];
+ 	say("apollo sound: our %u KB at %#llx are the DSP's handle %#x\n", BUFFER_BYTES / 1024, buffer_address, map_handle);
+-	if (!command("a device path to the port: playback, no processing, 2 channels of 24 bits at 48 kHz", APR_SVC_ADM, PORT,
++	if (!command("a device path to the port: playback, no processing, 2 channels of 24 bits at 48 kHz", APR_SVC_ADM, tdm_port,
+ 	    ADM_CMD_DEVICE_OPEN_V5, &open, sizeof(open), ADM_CMDRSP_DEVICE_OPEN_V5, &answer)) {
+ 		return false;
+ 	}
+@@ -1262,13 +1262,25 @@
+ 	uint32_t at_dsp = 0, held = 0;          /* apollo: (xnu 0146) the periods queued at the DSP, and those given back and held */
+ 	uint64_t held_since[PERIODS];
+ 
++	apollo_aw882xx_note("the feeder thread starts");
+ 	returned = 0;
+ 	for (unsigned p = 0; p < PERIODS; p++) {
+ 		period_fill_ios(p);
+ 		if (period_write(p)) {
+ 			sent++;
+ 			at_dsp |= 1u << p;
+-		}
++		} else {
++			char line[128];
++
++			snprintf(line, sizeof(line), "the feeder: the write of its first period %u did not go out", p);
++			apollo_aw882xx_note(line);
++		}
++	}
++	{
++		char line[128];
++
++		snprintf(line, sizeof(line), "the feeder: the first %u periods are on their way (%u went out)", PERIODS, sent);
++		apollo_aw882xx_note(line);
+ 	}
+ 	while (!stopping) {
+ 		uint32_t back = returned;
+@@ -1617,9 +1629,10 @@
+ 		feeder_runs = true;
+ 		if (kernel_thread_start(feeder_thread, NULL, &feeder) != KERN_SUCCESS) {
+ 			feeder_runs = false;
+-			say("apollo sound: no thread for the feeder\n");
++			apollo_aw882xx_note("no thread for the feeder");
+ 			goto out;
+ 		}
++		apollo_aw882xx_note("the feeder thread was started");
+ 		thread_set_thread_name(feeder, "apollo sound feeder");
+ 		thread_deallocate(feeder);
+ 		watcher_runs = true;
+@@ -1683,6 +1696,19 @@
+ 	if (PE_parse_boot_argn("apollo_tdm_invert", &invert_arg, sizeof(invert_arg))) {
+ 		tdm_invert = invert_arg != 0;
+ 	}
++	{
++		unsigned port_arg = 0, group_arg = 0, port2_arg = 0;
++
++		if (PE_parse_boot_argn("apollo_tdm_port", &port_arg, sizeof(port_arg)) && port_arg != 0) {
++			tdm_port = port_arg;
++		}
++		if (PE_parse_boot_argn("apollo_tdm_group", &group_arg, sizeof(group_arg)) && group_arg != 0) {
++			tdm_group = group_arg;
++		}
++		if (PE_parse_boot_argn("apollo_tdm_port2", &port2_arg, sizeof(port2_arg)) && port2_arg != 0) {
++			tdm_port2 = port2_arg;
++		}
++	}
+ 	thread_t thread;
+ 
+ 	if (!PE_parse_boot_argn("apollo_audio", &level, sizeof(level)) || level < 2) {
