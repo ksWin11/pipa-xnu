@@ -1,5 +1,5 @@
---- a/xnu/bsd/dev/sweet_aw882xx.c
-+++ b/xnu/bsd/dev/sweet_aw882xx.c
+--- a/bsd/dev/sweet_aw882xx.c
++++ b/bsd/dev/sweet_aw882xx.c
 @@ -612,9 +612,18 @@
  static void
  reset_pulse(const struct amplifier *a)
