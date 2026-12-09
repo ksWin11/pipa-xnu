@@ -1062,6 +1062,30 @@ do_io_operation(__unused AudioServerPlugInDriverRef driver, __unused AudioObject
 			}
 			speaker_next = at + frames;
 		}
+		/* sweet: what the audio server hands over, counted: if it is all zeros, the silence is above this */
+		{
+			static UInt64 mix_writes, mix_frames;
+			static int mix_peak;
+			const int16_t *samples = buffer;
+			int peak = 0;
+
+			for (UInt32 i = 0; i < frames * 2; i++) {
+				int v = samples[i] < 0 ? -samples[i] : samples[i];
+
+				if (v > peak) {
+					peak = v;
+				}
+			}
+			mix_writes++;
+			mix_frames += frames;
+			if (peak > mix_peak) {
+				mix_peak = peak;
+			}
+			if (mix_writes % 200 == 1) {
+				say("hakios: audio: the mix: %llu writes, %llu frames, the loudest %d of 32768, the volume %.3f\n",
+				    (unsigned long long)mix_writes, (unsigned long long)mix_frames, mix_peak, volume);
+			}
+		}
 		/* the kernel takes it all or leaves it: this thread must not wait */
 		if (sink < 0 || write(sink, buffer, (size_t)frames * HAKIOS_AUDIO_FRAME) < 0) {
 			refused += frames;
