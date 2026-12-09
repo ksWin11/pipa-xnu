@@ -900,6 +900,17 @@ start_io(__unused AudioServerPlugInDriverRef driver, AudioObjectID object, __unu
 		return kAudioHardwareBadObjectError;
 	}
 	pthread_mutex_lock(&lock);
+	/* sweet: who starts the I/O, and how often: the first times */
+	{
+		static unsigned starts_said;
+
+		if (starts_said < 40) {
+			starts_said++;
+			say("hakios: audio: start io on device %u (%s)\n", (unsigned)object,
+			    d->object == OBJECT_SPEAKER ? "Speaker" : d->object == OBJECT_CODEC ? "Codec" :
+			    d->object == OBJECT_HAWKING ? "Hawking" : "Actuator");
+		}
+	}
 	if (d->running++ == 0) {
 		d->anchor = mach_absolute_time();
 		d->periods = 0;
@@ -1039,6 +1050,17 @@ do_io_operation(__unused AudioServerPlugInDriverRef driver, __unused AudioObject
 
 	if (d == NULL) {
 		return kAudioHardwareBadObjectError;
+	}
+	/* sweet: every kind of I/O the audio server asks for, the first times: what it does and does not send */
+	{
+		static unsigned ops_said;
+		uint32_t o = operation;
+
+		if (ops_said < 80) {
+			ops_said++;
+			say("hakios: audio: io '%c%c%c%c' on stream %u: %u frames\n",
+			    (char)(o >> 24), (char)(o >> 16), (char)(o >> 8), (char)o, (unsigned)stream, (unsigned)frames);
+		}
 	}
 	if (operation == kAudioServerPlugInIOOperationReadInput && stream == OBJECT_CODEC_INPUT) {
 		codec_read(buffer, frames);
