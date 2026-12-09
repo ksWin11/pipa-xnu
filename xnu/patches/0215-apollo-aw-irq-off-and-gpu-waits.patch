@@ -1,0 +1,127 @@
+--- a/bsd/dev/sweet_aw882xx.c
++++ b/bsd/dev/sweet_aw882xx.c
+@@ -207,6 +207,32 @@
+ 
+ #define GPIO_CFG(n)             pin_block(n)                    /* [1:0] pull, [5:2] function, [8:6] drive, [9] output */
+ #define GPIO_IO(n)              (pin_block(n) + 4)              /* bit 0 in, bit 1 out */
++#define GPIO_INTR_CFG(n)        (pin_block(n) + 8)              /* [0] mask, [1] level, [2] polarity, [3] edge */
++#define GPIO_INTR_STATUS(n)     (pin_block(n) + 0xc)            /* write 1: cleared */
++#define GPIO_INTR_EN(n)         (pin_block(n) + 0x14)           /* bit 0: the pin's interrupt is let through */
++
++/*
++ * (xnu 0215) A pin whose interrupt is enabled and never answered is a storm the processor never leaves.
++ * Nothing in this driver answers an interrupt, so the amplifiers' fault and reset lines have theirs put
++ * out before anything is driven: said, with what was found, so that a storm can be told from a hang.
++ */
++static void
++irq_off(unsigned pin)
++{
++	vm_offset_t base = pin_block(pin);
++	uint32_t enabled, config;
++
++	if (base == 0) {
++		return;
++	}
++	enabled = rd(GPIO_INTR_EN(pin));
++	config = rd(GPIO_INTR_CFG(pin));
++	wr(GPIO_INTR_EN(pin), 0);
++	wr(GPIO_INTR_CFG(pin), 0);
++	wr(GPIO_INTR_STATUS(pin), 1);
++	aw_say("apollo aw882xx: gpio%u: its interrupt is put out (it was %#x, the config %#x)\n", pin, enabled,
++	    config);
++}
+ 
+ static unsigned bus_sda = 119, bus_scl = 120;  /* the pins of the bus being talked to */
+ #define PIN_SDA                 bus_sda
+@@ -1126,6 +1152,14 @@
+ 	if (pin_block(PIN_SDA) == 0 || pin_block(PIN_SCL) == 0) {
+ 		aw_say("apollo aw882xx: the pins of the first bus cannot be mapped; the amplifiers are left alone\n");
+ 		return false;
++	}
++	/* (xnu 0215) 129 and 67 are the fault lines, the rest are the resets: their interrupts are put out */
++	{
++		static const unsigned quiet[] = { 129, 67, 144, 6, 78, 62 };
++
++		for (unsigned q = 0; q < sizeof(quiet) / sizeof(quiet[0]); q++) {
++			irq_off(quiet[q]);
++		}
+ 	}
+ 	for (unsigned i = 0; i < sizeof(speaker_enable) / sizeof(speaker_enable[0]); i++) {
+ 		unsigned pin = speaker_enable[i];
+--- a/bsd/dev/sweet_gpu.c
++++ b/bsd/dev/sweet_gpu.c
+@@ -159,6 +159,37 @@
+ 	gpu_log[gpu_log_used] = 0;
+ }
+ 
++/*
++ * (xnu 0215) The same buffer, for the rest of the GPU driver (iokit/Kernel/arm/SweetGPU.cpp) to write
++ * into: a wait that came to nothing and a recovery used to be said only to a console no one can see.
++ */
++void
++sweet_gpu_note(const char *format, ...)
++{
++	va_list ap;
++	char line[256];
++	int made;
++
++	va_start(ap, format);
++	made = vsnprintf(line, sizeof(line), format, ap);
++	va_end(ap);
++	if (made <= 0) {
++		return;
++	}
++	if ((size_t)made > sizeof(line) - 1) {
++		made = (int)sizeof(line) - 1;
++	}
++	if (gpu_log_used + (size_t)made + 1 > sizeof(gpu_log)) {
++		size_t half = sizeof(gpu_log) / 2;
++
++		memmove(gpu_log, gpu_log + half, gpu_log_used - half);
++		gpu_log_used -= half;
++	}
++	memcpy(gpu_log + gpu_log_used, line, (size_t)made);
++	gpu_log_used += (size_t)made;
++	gpu_log[gpu_log_used] = 0;
++}
++
+ SYSCTL_STRING(_kern, OID_AUTO, gpulog, CTLFLAG_RD, gpu_log, sizeof(gpu_log),
+     "the last words of the sweet GPU driver");
+ #include <pexpert/device_tree.h>
+--- a/iokit/Kernel/arm/SweetGPU.cpp
++++ b/iokit/Kernel/arm/SweetGPU.cpp
+@@ -178,6 +178,9 @@
+ 	uint32_t id, fence;                     /* a surface the GPU was told to write by submission `fence` */
+ } gSurfaceWrites[GPU_SURFACE_WRITES];
+ static uint32_t gSurfaceWriteNext;
++static uint32_t gSlowWaits;                      /* (xnu 0215) waits of a quarter of a second or more that came to nothing */
++
++extern "C" void sweet_gpu_note(const char *format, ...);     /* (xnu 0215) what it says goes to kern.gpulog */
+ 
+ /* Wait for submission `fence`; with the lock held, which is let go of while waiting. */
+ static bool
+@@ -191,6 +194,14 @@
+ 			return true;
+ 		}
+ 		if (mach_absolute_time() - began >= patience || gGPUStopped) {
++			/* (xnu 0215) a wait that lasted a quarter of a second or more is worth a line: it is how a hang begins */
++			if (milliseconds >= 250 && !gGPUStopped) {
++				gSlowWaits++;
++				if (gSlowWaits <= 60 || (gSlowWaits % 100) == 0) {
++					sweet_gpu_note("SWEET GPU: the wait for submission %u came to nothing after %llu ms (%u such waits)\n",
++					    fence, milliseconds, gSlowWaits);
++				}
++			}
+ 			break;
+ 		}
+ 		IOLockUnlock(gGPULock);
+@@ -200,7 +211,9 @@
+ 	/* a wait of a second or more that came to nothing: the core has stopped; said once, and not waited for again */
+ 	if (milliseconds >= 1000 && !gGPUStopped) {
+ 		sweet_gpu_report("no answer");
++		sweet_gpu_note("SWEET GPU: submission %u was never done; recovering the core\n", fence);     /* (xnu 0215) */
+ 		gGPUStopped = !sweet_gpu_recover();     /* (0163) */
++		sweet_gpu_note("SWEET GPU: the recovery %s\n", gGPUStopped ? "FAILED, nothing more is waited for" : "worked");
+ 	}
+ 	return false;
+ }
