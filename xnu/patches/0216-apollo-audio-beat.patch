@@ -1,0 +1,55 @@
+--- a/bsd/dev/sweet_audio.c
++++ b/bsd/dev/sweet_audio.c
+@@ -26,6 +26,7 @@
+ #include <kern/clock.h>
+ #include <kern/locks.h>
+ #include <kern/thread_call.h>
++#include <mach/mach_time.h>
+ #include <libkern/libkern.h>
+ #include <mach/mach_types.h>
+ #include <mach/vm_param.h>
+@@ -103,6 +104,28 @@
+ static thread_call_t report_call;
+ static bool report_armed;
+ 
++/*
++ * apollo (xnu 0216): a beat, so that a freeze can be told from a dead machine: while the kernel is up it is put on the
++ * console every N seconds (boot-arg apollo_beat=N, 0 = nothing), and a note of it into the drivers' log every ten.
++ */
++static thread_call_t beat_call;
++static unsigned beat_seconds;
++static unsigned beat_count;
++
++static void
++beat_once(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
++{
++	uint64_t deadline;
++
++	beat_count++;
++	printf("apollo beat %u: the kernel is up, and its threads have run\n", beat_count);
++	if (beat_count % 10 == 0) {
++		say("apollo-audio: the beat %u\n", beat_count);
++	}
++	clock_interval_to_deadline(beat_seconds, NSEC_PER_SEC, &deadline);
++	thread_call_enter_delayed(beat_call, deadline);
++}
++
+ static void
+ audio_report(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
+ {
+@@ -341,5 +364,15 @@
+ 		return;
+ 	}
+ 	report_call = thread_call_allocate(audio_report, NULL);
++	if (PE_parse_boot_argn("apollo_beat", &beat_seconds, sizeof(beat_seconds)) && beat_seconds > 0) {
++		uint64_t deadline;
++
++		beat_call = thread_call_allocate(beat_once, NULL);
++		if (beat_call != NULL) {
++			clock_interval_to_deadline(beat_seconds, NSEC_PER_SEC, &deadline);
++			thread_call_enter_delayed(beat_call, deadline);
++			say("apollo-audio: a beat on the console every %u s\n", beat_seconds);
++		}
++	}
+ 	say("apollo-audio: /dev/apollo-audio is there for iOS's audio plug-in\n");
+ }
