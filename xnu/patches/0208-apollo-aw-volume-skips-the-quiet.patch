@@ -1,0 +1,47 @@
+apollo: the volume is set on the amplifiers that run, the others are left alone
+
+volume() returned false the moment it met an amplifier that never started, and sound_thread() treats that as the
+end of the test tone: the tone never played, and its watcher never ran.  0x36's reset line is gpio144, above the
+pins this driver maps, so it never starts.  Now the amplifiers that run get their volume and the others are
+skipped, in the telling loop and in the fade loop both.
+
+---
+--- a/xnu/bsd/dev/sweet_aw882xx.c
++++ b/xnu/bsd/dev/sweet_aw882xx.c
+@@ -1452,11 +1452,18 @@
+ 	}
+ 	for (unsigned i = 0; i < AMPS; i++) {
+ 		struct amplifier *a = &amplifiers[i];
+-		uint32_t target = a->volume_at + below;
+-
+-		if (broken || !a->started) {
++		uint32_t target;
++
++		if (broken) {
+ 			return false;
+ 		}
++		/* an amplifier that never started (0x36, whose reset line is above the pins this driver maps) has no volume
++		 * to set, and its missing answer must not keep the others from playing */
++		if (!a->started) {
++			aw_say("apollo aw882xx: the amplifier %s: not started, its volume is left alone\n", a->where);
++			continue;
++		}
++		target = a->volume_at + below;
+ 		if (target > VOLUME_LOWEST) {
+ 			target = VOLUME_LOWEST;
+ 		}
+@@ -1469,8 +1476,12 @@
+ 
+ 		for (unsigned i = 0; i < AMPS; i++) {
+ 			struct amplifier *a = &amplifiers[i];
+-			uint32_t target = a->volume_at + below, next;
+-
++			uint32_t target, next;
++
++			if (!a->started) {
++				continue;
++			}
++			target = a->volume_at + below;
+ 			if (target > VOLUME_LOWEST) {
+ 				target = VOLUME_LOWEST;
+ 			}
