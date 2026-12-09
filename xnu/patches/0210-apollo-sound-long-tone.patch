@@ -1,0 +1,13 @@
+--- a/bsd/dev/sweet_sound.c
++++ b/bsd/dev/sweet_sound.c
+@@ -1811,8 +1811,8 @@
+ 		gain = APOLLO_GUARD_MAX_GAIN;
+ 	}
+ 	apollo_guard_configure(true, gain);
+-	if (level >= 2 && level <= 3 && seconds > 3) {
+-		seconds = 3;            /* the test tone: three seconds at most */
++	if (level >= 2 && level <= 3 && seconds > 60) {
++		seconds = 60;           /* xnu 0210: the test tone can be long (a boot is the only chance to hear it) */
+ 	}
+ 	running = true;
+ 	if (kernel_thread_start(sound_thread, NULL, &thread) != KERN_SUCCESS) {
