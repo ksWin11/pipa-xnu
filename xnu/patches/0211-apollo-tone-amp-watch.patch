@@ -1,0 +1,79 @@
+--- a/bsd/dev/sweet_sound.c
++++ b/bsd/dev/sweet_sound.c
+@@ -309,6 +309,35 @@
+ 	snprintf(line, sizeof(line), "while the tone plays: gpio134 %s (%u changes), gpio137 %s (%u changes)",
+ 	    changes > 100 ? "carries data" : "is still", changes, changes2 > 100 ? "carries data" : "is still", changes2);
+ 	apollo_aw882xx_note(line);
++	/* (xnu 0211) Whether the amplifiers see the tone at all: their status says boost and switching when they do. */
++	{
++		static const uint8_t amps[3] = { 0x34, 0x35, 0x37 };
++		uint16_t status[3], flags[3], clock[3];
++		bool boost = false;
++
++		for (unsigned pass = 0; pass < 16; pass++) {
++			for (unsigned i = 0; i < 3; i++) {
++				uint32_t got = apollo_aw882xx_register(amps[i], 0x01);
++
++				status[i] = (uint16_t)got;
++				flags[i] = (uint16_t)apollo_aw882xx_register(amps[i], 0x26);
++				clock[i] = (uint16_t)apollo_aw882xx_register(amps[i], 0x27);
++				if ((got & 0x300) != 0) {
++					boost = true;
++				}
++			}
++			if (pass == 0) {
++				snprintf(line, sizeof(line), "the tone watcher: 0x34 status %#06x flags %#06x clock %#06x; 0x35 status %#06x flags %#06x clock %#06x; 0x37 status %#06x flags %#06x clock %#06x",
++				    status[0], flags[0], clock[0], status[1], flags[1], clock[1], status[2], flags[2], clock[2]);
++				apollo_aw882xx_note(line);
++			}
++			sleep_ms(250);
++		}
++		snprintf(line, sizeof(line), "the tone watcher: the last reading: 0x34 status %#06x flags %#06x clock %#06x; 0x35 status %#06x flags %#06x clock %#06x; 0x37 status %#06x flags %#06x clock %#06x; the boost: %s",
++		    status[0], flags[0], clock[0], status[1], flags[1], clock[1], status[2], flags[2], clock[2],
++		    boost ? "it ran, so the tone is heard" : "never, so they hear silence");
++		apollo_aw882xx_note(line);
++	}
+ 	thread_terminate(current_thread());
+ }
+ 
+--- a/bsd/dev/sweet_aw882xx.c
++++ b/bsd/dev/sweet_aw882xx.c
+@@ -982,6 +982,28 @@
+ 	}
+ 	aw_say("apollo aw882xx: the amplifier %s: %#04x NOT READ\n", a->where, reg);
+ 	return false;
++}
++
++/*
++ * (xnu 0211) What an amplifier says right now, register by register: the sound driver's tone watcher
++ * reads 0x01 (the status), 0x26 (the I2S interrupt flags) and 0x27 (the clock counter) through this.
++ * 0xffffffff when the amplifier cannot be asked.
++ */
++uint32_t
++apollo_aw882xx_register(uint8_t address, uint8_t reg)
++{
++	for (unsigned i = 0; i < sizeof(amplifiers) / sizeof(amplifiers[0]); i++) {
++		uint16_t value = 0xffff;
++
++		if (amplifiers[i].address != address) {
++			continue;
++		}
++		if (!get(&amplifiers[i], reg, &value)) {
++			return 0xffffffff;
++		}
++		return value;
++	}
++	return 0xffffffff;
+ }
+ 
+ /* The bits of 0x04 named in `bits' set or cleared, the rest as they read. */
+--- a/bsd/dev/hakios.apollo_input.h
++++ b/bsd/dev/hakios.apollo_input.h
+@@ -93,6 +93,7 @@
+ void apollo_aw882xx_quiesce(void);
+ uint32_t apollo_aw882xx_monitor(bool tell);
+ void apollo_aw882xx_note(const char *what);   /* (xnu 0194) one line into the driver's log, from the sound driver */
++uint32_t apollo_aw882xx_register(uint8_t address, uint8_t reg);   /* (xnu 0211) one register of one amplifier, 0xffffffff if it cannot be asked */
+ 
+ void apollo_touch_screen(bool on);      /* the display is off or on: the touch chip sleeps or wakes (hakios.apollo_touch.c) */
+ void apollo_cpufreq_screen(bool on);   /* the display off: every core group at its lowest speed (bsd/dev/hakios.apollo_cpufreq.c) */
