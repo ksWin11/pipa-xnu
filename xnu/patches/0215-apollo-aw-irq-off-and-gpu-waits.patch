@@ -1,6 +1,6 @@
 --- a/bsd/dev/sweet_aw882xx.c
 +++ b/bsd/dev/sweet_aw882xx.c
-@@ -207,6 +207,32 @@
+@@ -207,6 +207,33 @@
  
  #define GPIO_CFG(n)             pin_block(n)                    /* [1:0] pull, [5:2] function, [8:6] drive, [9] output */
  #define GPIO_IO(n)              (pin_block(n) + 4)              /* bit 0 in, bit 1 out */
@@ -9,9 +9,10 @@
 +#define GPIO_INTR_EN(n)         (pin_block(n) + 0x14)           /* bit 0: the pin's interrupt is let through */
 +
 +/*
-+ * (xnu 0215) A pin whose interrupt is enabled and never answered is a storm the processor never leaves.
-+ * Nothing in this driver answers an interrupt, so the amplifiers' fault and reset lines have theirs put
-+ * out before anything is driven: said, with what was found, so that a storm can be told from a hang.
++ * (xnu 0215) A pin whose interrupt is enabled and never answered is a storm the processor never leaves:
++ * the level stays asserted and nothing acknowledges it. Every pin of the amplifiers was found with the
++ * interrupt enabled (0x801) and nothing in this kernel answers it, so they are put out before any is
++ * driven. What was found is said, so that a storm can be told from a hang.
 + */
 +static void
 +irq_off(unsigned pin)
@@ -33,21 +34,25 @@
  
  static unsigned bus_sda = 119, bus_scl = 120;  /* the pins of the bus being talked to */
  #define PIN_SDA                 bus_sda
-@@ -1126,6 +1152,14 @@
- 	if (pin_block(PIN_SDA) == 0 || pin_block(PIN_SCL) == 0) {
- 		aw_say("apollo aw882xx: the pins of the first bus cannot be mapped; the amplifiers are left alone\n");
- 		return false;
+@@ -1206,6 +1233,18 @@
+ 	reset_it = 0;
+ 	if (PE_parse_boot_argn("apollo_aw_faultless", &reset_it, sizeof(reset_it))) {
+ 		faultless = reset_it != 0;
 +	}
-+	/* (xnu 0215) 129 and 67 are the fault lines, 26 and 127 the speaker enables, the rest are the resets: their interrupts are put out */
++	/*
++	 * (xnu 0215) 129 and 67 are the fault lines of the two buses, 144/6/78/62 the resets, 26/127 the
++	 * speaker enables and 133..137 the TDM port: all of them were found with the interrupt enabled.
++	 * This is after apollo_aw_high is read, so that a pin above 127 can be reached when it is allowed.
++	 */
 +	{
-+		static const unsigned quiet[] = { 129, 67, 144, 6, 78, 62, 26, 127 };
++		static const unsigned quiet[] = { 129, 67, 144, 6, 78, 62, 26, 127, 133, 135, 134, 137 };
 +
 +		for (unsigned q = 0; q < sizeof(quiet) / sizeof(quiet[0]); q++) {
 +			irq_off(quiet[q]);
 +		}
  	}
- 	for (unsigned i = 0; i < sizeof(speaker_enable) / sizeof(speaker_enable[0]); i++) {
- 		unsigned pin = speaker_enable[i];
+ 	if (blind) {
+ 		aw_say("apollo aw882xx: blind (apollo_aw_blind=1): the profile is written and the chip is unmuted without a "
 --- a/bsd/dev/sweet_gpu.c
 +++ b/bsd/dev/sweet_gpu.c
 @@ -159,6 +159,37 @@
