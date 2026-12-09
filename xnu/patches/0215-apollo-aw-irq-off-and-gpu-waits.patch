@@ -38,9 +38,9 @@
  		aw_say("apollo aw882xx: the pins of the first bus cannot be mapped; the amplifiers are left alone\n");
  		return false;
 +	}
-+	/* (xnu 0215) 129 and 67 are the fault lines, the rest are the resets: their interrupts are put out */
++	/* (xnu 0215) 129 and 67 are the fault lines, 26 and 127 the speaker enables, the rest are the resets: their interrupts are put out */
 +	{
-+		static const unsigned quiet[] = { 129, 67, 144, 6, 78, 62 };
++		static const unsigned quiet[] = { 129, 67, 144, 6, 78, 62, 26, 127 };
 +
 +		for (unsigned q = 0; q < sizeof(quiet) / sizeof(quiet[0]); q++) {
 +			irq_off(quiet[q]);
