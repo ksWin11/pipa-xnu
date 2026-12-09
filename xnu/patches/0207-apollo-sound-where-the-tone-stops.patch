@@ -1,0 +1,64 @@
+apollo: say in kern.awlog where the tone stops
+
+The tone's writes are made by play(), and the first one that fails returns early: nothing reached the log, so a
+boot with no tone looked like a boot without a tone thread at all.  Now the watcher says it is running, play()
+says it began, and every early way out (a write that could not be sent, the DSP never giving the periods back)
+leaves a line in kern.awlog.
+
+---
+--- a/xnu/bsd/dev/sweet_sound.c
++++ b/xnu/bsd/dev/sweet_sound.c
+@@ -302,6 +302,7 @@
+ 	uint32_t changes = 0, ones = 0, changes2 = 0, ones2 = 0;
+ 	char line[192];
+ 
++	apollo_aw882xx_note("the tone watcher is running");
+ 	sleep_ms(500);
+ 	pin_activity(134, "the data line while the tone plays (gpio134)", &changes, &ones);
+ 	pin_activity(137, "the second data line while the tone plays (gpio137)", &changes2, &ones2);
+@@ -1030,6 +1031,7 @@
+ 	uint32_t sent = 0, done_before = written_done, healthy_looks = 0;
+ 	bool ok = true, tone_over = false;
+ 
++	apollo_aw882xx_note("the tone begins: the first periods go to the DSP");
+ 	returned = 0;
+ 	tone_at = 0;
+ 	for (unsigned p = 0; p < PERIODS; p++) {
+@@ -1038,7 +1040,11 @@
+ 	began = last_look = now_us();
+ 	for (unsigned p = 0; p < PERIODS; p++) {
+ 		if (!period_write(p)) {
++			char line[128];
++
+ 			say("apollo sound: the write of period %u could not be sent\n", p);
++			snprintf(line, sizeof(line), "the write of the first period %u could not be sent: the tone does not play", p);
++			apollo_aw882xx_note(line);
+ 			return false;
+ 		}
+ 		sent++;
+@@ -1055,7 +1061,11 @@
+ 				}
+ 				period_fill(p, false);
+ 				if (!period_write(p)) {
++					char line[128];
++
+ 					say("apollo sound: the write of period %u could not be sent\n", p);
++					snprintf(line, sizeof(line), "the write of period %u could not be sent", p);
++					apollo_aw882xx_note(line);
+ 					ok = false;
+ 					tone_over = true;
+ 					break;
+@@ -1072,11 +1082,13 @@
+ 		if (now - began > ms * 1000ull + 2000000) {
+ 			say("apollo sound: THE DSP HAS NOT GIVEN EVERY PERIOD BACK 2 s after the end (%u of %u)\n", written_done - done_before,
+ 			    sent);
++			apollo_aw882xx_note("the DSP has not given every period back 2 s after the end");
+ 			ok = false;
+ 			break;
+ 		}
+ 		if (written_done == done_before && now - began > 1000000) {
+ 			say("apollo sound: THE DSP HAS GIVEN NO PERIOD BACK IN A SECOND\n");
++			apollo_aw882xx_note("the DSP has given no period back in a second");
+ 			ok = false;
+ 			break;
+ 		}
