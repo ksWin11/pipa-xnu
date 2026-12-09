@@ -1,0 +1,22 @@
+--- a/xnu/bsd/dev/sweet_aw882xx.c
++++ b/xnu/bsd/dev/sweet_aw882xx.c
+@@ -612,9 +612,18 @@
+ static void
+ reset_pulse(const struct amplifier *a)
+ {
+-	if (!reset_pins || a->reset >= 128) {
++	/*
++	 * xnu 0213: a reset line above 127 (0x36's is gpio144, in the west window) is pulsed as well when
++	 * apollo_aw_high=1 asked for it: pin_block() has already found its page, and the register layout of a
++	 * pin is the same in every window.
++	 */
++	if (!reset_pins) {
+ 		aw_say("apollo aw882xx: the amplifier %s: gpio%u left as the bootloader left it (apollo_aw_reset=%d)\n", a->where,
+ 		    a->reset, reset_pins ? 1 : 0);
++		return;
++	}
++	if (a->reset >= 128 && !high_pins) {
++		aw_say("apollo aw882xx: the amplifier %s: gpio%u is above 127 and apollo_aw_high=0: not pulsed\n", a->where, a->reset);
+ 		return;
+ 	}
+ 	wr(GPIO_IO(a->reset), 0);
