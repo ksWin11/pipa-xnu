@@ -6,8 +6,8 @@ pins this driver maps, so it never starts.  Now the amplifiers that run get thei
 skipped, in the telling loop and in the fade loop both.
 
 ---
---- a/xnu/bsd/dev/sweet_aw882xx.c
-+++ b/xnu/bsd/dev/sweet_aw882xx.c
+--- a/bsd/dev/sweet_aw882xx.c
++++ b/bsd/dev/sweet_aw882xx.c
 @@ -1452,11 +1452,18 @@
  	}
  	for (unsigned i = 0; i < AMPS; i++) {
