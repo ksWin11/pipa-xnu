@@ -6,8 +6,8 @@ says it began, and every early way out (a write that could not be sent, the DSP 
 leaves a line in kern.awlog.
 
 ---
---- a/xnu/bsd/dev/sweet_sound.c
-+++ b/xnu/bsd/dev/sweet_sound.c
+--- a/bsd/dev/sweet_sound.c
++++ b/bsd/dev/sweet_sound.c
 @@ -302,6 +302,7 @@
  	uint32_t changes = 0, ones = 0, changes2 = 0, ones2 = 0;
  	char line[192];
