@@ -1,0 +1,40 @@
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -649,9 +649,10 @@
+ 			/* (xnu 0217) the same numbers in kern.awlog, where klog reads them */
+ 			char note[200];
+ 			uint64_t seconds = span >= 1000 ? span / 1000 : 1;
+-			snprintf(note, sizeof(note), "the panel: %u frames reached it in %llu s (%llu a second); iOS gave %u (%llu a second); %u waited for the GPU; the copy %llu.%llu ms",
++			snprintf(note, sizeof(note), "the panel: %u frames reached it in %llu s (%llu a second); iOS gave %u (%llu a second); %u waited for the GPU; the copy %llu.%llu ms; %u flips, %u of them frames the GPU scaled",
+ 			    shown, seconds, (uint64_t)shown / seconds, fb->fStatSwaps, (uint64_t)fb->fStatSwaps / seconds,
+-			    fb->fStatBusy, copy / NSEC_PER_MSEC, copy % NSEC_PER_MSEC / 100000);
++			    fb->fStatBusy, copy / NSEC_PER_MSEC, copy % NSEC_PER_MSEC / 100000,
++			    fb->fStatFlips, fb->fStatGPU);
+ 			apollo_aw882xx_note(note);
+ 		}
+ 		if (fb->fFlipCount != 0) {
+--- a/bsd/dev/sweet_cpufreq.c
++++ b/bsd/dev/sweet_cpufreq.c
+@@ -55,7 +55,8 @@
+ extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
+ extern bool sweet_cpu_sample(unsigned int cpu, uint32_t *mpidr, uint64_t *idle_abs);    /* machine_routines.c */
+ extern int sweet_rpmh_ddr_set(bool top);                                                /* sweet_rpmh.c */
+-extern void sweet_cpu_top(char *out, size_t size, uint64_t window_abs);                 /* machine_routines.c (0155) */
++extern void sweet_cpu_top(char *out, size_t size, uint64_t window_abs);
++extern void apollo_aw882xx_note(const char *what);                 /* machine_routines.c (0155) */
+ extern void sweet_cpu_tame(uint64_t window_abs);                                        /* machine_routines.c (0160) */
+ void sweet_cpufreq_boost(uint32_t ms);                                                  /* (0160) SweetHID.cpp's touches */
+ void sweet_cpufreq_init(void);
+@@ -367,10 +368,12 @@
+ 			}
+ 			printf("SWEET CPUFREQ: %u s: %s; hottest core %s (sensor %u), GPU %s; memory bus at its top %u%% of the time\n",
+ 			    stats_s, line, temp, which, gpu, ddr_top_samples * 100 / stat_samples);
++			apollo_aw882xx_note(line);
+ 			if (top) {
+ 				static char top_line[700];
+ 				sweet_cpu_top(top_line, sizeof(top_line), now - stats_since);
+ 				printf("SWEET TOP: %u s: %s\n", stats_s, top_line);
++				apollo_aw882xx_note(top_line);
+ 			}
+ 			stats_since = now;
+ 			stat_samples = ddr_top_samples = 0;
