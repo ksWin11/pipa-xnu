@@ -1,0 +1,28 @@
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -141,6 +141,9 @@
+ #include <kern/clock.h>
+ #include <kern/thread.h>
+ #include <sys/proc.h>
++#include <sys/kernel.h>
++
++extern "C" void apollo_aw882xx_note(const char *what);
+ 
+ enum {
+ 	kSweetFBGetLayerDefaultSurface  = 3,
+@@ -642,6 +645,15 @@
+ 		    (uint64_t)shown * 10000 / span % 10, fb->fStatBusy, copy / NSEC_PER_MSEC, copy % NSEC_PER_MSEC / 100000,
+ 		    most / NSEC_PER_MSEC, most % NSEC_PER_MSEC / 100000, fb->fStatTicks, fb->fStatSkipped,
+ 		    lateMost / NSEC_PER_MSEC, lateMost % NSEC_PER_MSEC / 100000);
++		{
++			/* (xnu 0217) the same numbers in kern.awlog, where klog reads them */
++			char note[200];
++			uint64_t seconds = span >= 1000 ? span / 1000 : 1;
++			snprintf(note, sizeof(note), "the panel: %u frames reached it in %llu s (%llu a second); iOS gave %u (%llu a second); %u waited for the GPU; the copy %llu.%llu ms",
++			    shown, seconds, (uint64_t)shown / seconds, fb->fStatSwaps, (uint64_t)fb->fStatSwaps / seconds,
++			    fb->fStatBusy, copy / NSEC_PER_MSEC, copy % NSEC_PER_MSEC / 100000);
++			apollo_aw882xx_note(note);
++		}
+ 		if (fb->fFlipCount != 0) {
+ 			/* (xnu 0156) */
+ 			IOLog("SWEET FB: %u page flips, %u of them frames the GPU scaled (%u frames waited for the last flip to be taken)\n",
