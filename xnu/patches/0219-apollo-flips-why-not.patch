@@ -1,0 +1,143 @@
+--- a/bsd/dev/sweet_display.c
++++ b/bsd/dev/sweet_display.c
+@@ -56,6 +56,22 @@
+ 	*(volatile uint32_t *)address = value;
+ }
+ 
++/* (xnu 0219) the same words in kern.awlog: with sweetfb_noconsole=1 the console's are nowhere to be read */
++extern void apollo_aw882xx_note(const char *what);
++
++static void
++flip_note(const char *format, ...)
++{
++	char line[300];
++	va_list list;
++
++	va_start(list, format);
++	vsnprintf(line, sizeof(line), format, list);
++	va_end(list);
++	line[sizeof(line) - 1] = '\0';
++	apollo_aw882xx_note(line);
++}
++
+ #define INTF_PHYS               0x0ae6b800UL
+ #define INTF_SIZE               0x2c0UL
+ #define INTF_FRAME_COUNT        0x0ac
+@@ -138,7 +154,7 @@
+ 	page = (rd(base + SMMU_IDR1) >> 31) ? 0x10000 : 0x1000;
+ 	pages = 2u << (rd(base + SMMU_IDR1) >> 28 & 7);
+ 	if (scr0 & 1u << 3) {
+-		printf("SWEET FLIP: the SMMU has 16-bit stream ids: not looked at, no flips\n");
++		flip_note("SWEET FLIP: the SMMU has 16-bit stream ids: not looked at, no flips\n");
+ 		return true;
+ 	}
+ 	for (uint32_t n = 0; n < matches && SMMU_SMR(n) < 0xc00; n++) {
+@@ -151,11 +167,11 @@
+ 		found++;
+ 		if (type == 0 && (s2cr & 0xff) < contexts) {
+ 			uint32_t sctlr = rd(base + (pages + (s2cr & 0xff)) * page + SMMU_CB_SCTLR);
+-			printf("SWEET FLIP: the display's stream: match %u, translate in context %u (MMU %s)\n", n, s2cr & 0xff,
++			flip_note("SWEET FLIP: the display's stream: match %u, translate in context %u (MMU %s)\n", n, s2cr & 0xff,
+ 			    (sctlr & 1) ? "on" : "off");
+ 			blocks = blocks || (sctlr & 1);
+ 		} else {
+-			printf("SWEET FLIP: the display's stream: match %u, %s\n", n, type == 1 ? "bypass" : "fault");
++			flip_note("SWEET FLIP: the display's stream: match %u, %s\n", n, type == 1 ? "bypass" : "fault");
+ 			blocks = blocks || type == 2;
+ 		}
+ 	}
+@@ -175,21 +191,23 @@
+     vm_offset_t va[3])
+ {
+ 	uint32_t enabled = 1;
++	flip_note("the framebuffer: %#llx, rows of %u, %u tall; the reservation is at %#llx, of %#llx bytes",
++	    fb_phys, stride, height, DISPLAY_RESERVED_PHYS, DISPLAY_RESERVED_SIZE);
+ 	uint32_t gpu_stride = (stride + 63) & ~63u;     /* (0159) */
+ 	uint64_t bytes;
+ 
+ 	(void)PE_parse_boot_argn("sweetflip", &enabled, sizeof(enabled));
+ 	if (!enabled) {
+-		printf("SWEET FLIP: sweetflip=0: frames are copied into the scanned buffer\n");
++		flip_note("SWEET FLIP: sweetflip=0: frames are copied into the scanned buffer\n");
+ 		return 0;
+ 	}
+ 	if (fb_phys != DISPLAY_RESERVED_PHYS || stride == 0 || stride > 0xffff || height == 0) {
+-		printf("SWEET FLIP: the framebuffer is at %#llx, not at the display's reservation: no flips\n", fb_phys);
++		flip_note("SWEET FLIP: the framebuffer is at %#llx, not at the display's reservation: no flips\n", fb_phys);
+ 		return 0;
+ 	}
+ 	bytes = ((uint64_t)gpu_stride * height + PAGE_SIZE - 1) & ~(uint64_t)(PAGE_SIZE - 1);
+ 	if (3 * bytes > DISPLAY_RESERVED_SIZE) {
+-		printf("SWEET FLIP: three frames of %llu bytes do not fit the display's reservation: no flips\n", bytes);
++		flip_note("SWEET FLIP: three frames of %llu bytes do not fit the display's reservation: no flips\n", bytes);
+ 		return 0;
+ 	}
+ 	find_ctl();
+@@ -202,16 +220,16 @@
+ 		}
+ 	}
+ 	if (ctl_driving < 0 || sspp_found < 0) {
+-		printf("SWEET FLIP: no %s: no flips\n", ctl_driving < 0 ? "CTL driving INTF_1" : "source pipe on the framebuffer");
++		flip_note("SWEET FLIP: no %s: no flips\n", ctl_driving < 0 ? "CTL driving INTF_1" : "source pipe on the framebuffer");
+ 		return 0;
+ 	}
+ 	if ((rd(mdp + sspp_table[sspp_found].offset + SSPP_SRC_YSTRIDE0) & 0xffff) != stride) {
+-		printf("SWEET FLIP: %s's stride is %u, not %u: no flips\n", sspp_table[sspp_found].name,
++		flip_note("SWEET FLIP: %s's stride is %u, not %u: no flips\n", sspp_table[sspp_found].name,
+ 		    rd(mdp + sspp_table[sspp_found].offset + SSPP_SRC_YSTRIDE0) & 0xffff, stride);
+ 		return 0;
+ 	}
+ 	if (smmu_blocks()) {
+-		printf("SWEET FLIP: the display's SMMU stream translates: no flips\n");
++		flip_note("SWEET FLIP: the display's SMMU stream translates: no flips\n");
+ 		return 0;
+ 	}
+ 	flip_bit = 1u << sspp_table[sspp_found].flush_bit;
+@@ -221,14 +239,14 @@
+ 		pa[i] = fb_phys + (uint64_t)i * bytes;
+ 		va[i] = ml_io_map_unmappable((vm_offset_t)pa[i], (vm_size_t)bytes, VM_WIMG_WCOMB);
+ 		if (va[i] == 0) {
+-			printf("SWEET FLIP: frame %d at %#llx cannot be mapped: no flips\n", i, pa[i]);
++			flip_note("SWEET FLIP: frame %d at %#llx cannot be mapped: no flips\n", i, pa[i]);
+ 			return 0;
+ 		}
+ 		/* (not filled: the framebuffer flips to a frame only after a whole picture was drawn into it; frame 0, the boot
+ 		 * framebuffer, keeps what the panel shows until then) */
+ 	}
+ 	ready = true;
+-	printf("SWEET FLIP: %s on %#llx flipped by ctl_%d (flush bit %u); frames at %#llx, %#llx, %#llx (%llu bytes each, rows "
++	flip_note("SWEET FLIP: %s on %#llx flipped by ctl_%d (flush bit %u); frames at %#llx, %#llx, %#llx (%llu bytes each, rows "
+ 	    "of %u)\n", sspp_table[sspp_found].name, fb_phys, ctl_driving, sspp_table[sspp_found].flush_bit, pa[0], pa[1], pa[2],
+ 	    bytes, gpu_stride);
+ 	return 3;
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -516,6 +516,14 @@
+ 		fFlipSurf[f] = sweet_surface_create_physical(fFlipPA[f], fWidth, fHeight, fFlipStride, SWEET_FB_FORMAT_BGRA);
+ 		fScanReady = fFlipSurf[f] != NULL;
+ 	}
++	{
++		/* (xnu 0219) the same, in kern.awlog: klog cannot see the console */
++		char note[160];
++		snprintf(note, sizeof(note), "the frames: %u flips, the GPU scaling %s (rows of %u), %s",
++		    fFlipCount, fScanReady ? "ready" : "not ready", fFlipStride,
++		    fFlipCount == 3 ? "the panel can be flipped to" : "every frame is copied");
++		apollo_aw882xx_note(note);
++	}
+ 	if (fFlipCount == 3) {
+ 		IOLog("SWEET FB: GPU scaling %s (frames %u, %u, %u; rows of %u)\n", fScanReady ? "offered" :
+ 		    scanOn ? "NOT offered: no surfaces" : "not offered (sweetscan=0)", fFlipSurf[0] ? fFlipSurf[0]->id : 0,
+@@ -653,6 +661,13 @@
+ 			    shown, seconds, (uint64_t)shown / seconds, fb->fStatSwaps, (uint64_t)fb->fStatSwaps / seconds,
+ 			    fb->fStatBusy, copy / NSEC_PER_MSEC, copy % NSEC_PER_MSEC / 100000,
+ 			    fb->fStatFlips, fb->fStatGPU);
++			{
++				/* (xnu 0219) how steady: the ticks and those missed, the latest lateness */
++				char more[120];
++				snprintf(more, sizeof(more), "the vsyncs: %u given, %u frames skipped, the latest %llu.%llu ms late",
++				    fb->fStatTicks, fb->fStatSkipped, lateMost / NSEC_PER_MSEC, lateMost % NSEC_PER_MSEC / 100000);
++				apollo_aw882xx_note(more);
++			}
+ 			apollo_aw882xx_note(note);
+ 		}
+ 		if (fb->fFlipCount != 0) {
