@@ -1,0 +1,42 @@
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -1297,7 +1297,12 @@
+ 			uint64_t end = start + (uint64_t)(sy + h - 1) * row + (uint64_t)(sx + w) * 4;
+ 			if (src != 0 && bpe == 4 && w > 0 && h > 0 && s->elementWidth == 1 && s->elementHeight == 1 &&
+ 			    s->memory != NULL && end <= s->memory->getLength()) {
+-				uint32_t px0 = (uint32_t)dx * fWidth / fLogicalW;
++				/*
++				 * (xnu 0221) The panel's columns walked in step with the source's, not looked up
++				 * and clamped one pixel at a time: a table read and three branches a pixel cost
++				 * more than the whole copy of a native frame did.
++				 */
++				uint32_t px0 = ((uint32_t)dx * fWidth + fLogicalW - 1) / fLogicalW;
+ 				uint32_t px1 = (uint32_t)(dx + w) * fWidth / fLogicalW;
+ 				int32_t qy0 = (int32_t)dy * (int32_t)fHeight / (int32_t)fLogicalH;
+ 				int32_t qy1 = (int32_t)(dy + h) * (int32_t)fHeight / (int32_t)fLogicalH;
+@@ -1308,14 +1313,18 @@
+ 				for (int32_t py = qy0; py < qy1; py++) {
+ 					int32_t ys = (int32_t)((uint32_t)py * fLogicalH / fHeight) - dy;
+ 					const uint32_t *from = (const uint32_t *)(src + start +
+-					    (uint64_t)(sy + (ys < 0 ? 0 : ys >= h ? h - 1 : ys)) * row);
++					    (uint64_t)(sy + (ys < 0 ? 0 : ys >= h ? h - 1 : ys)) * row + (uint64_t)sx * 4);
+ 					uint32_t *to = (uint32_t *)(fDraw + (uint64_t)py * fDrawRow) + px0;
+-
+-					for (uint32_t i = 0; i < px1 - px0; i++) {
+-						uint32_t xs = fXMap[px0 + i];
+-						xs = xs < (uint32_t)dx ? (uint32_t)dx :
+-						    xs >= (uint32_t)(dx + w) ? (uint32_t)(dx + w - 1) : xs;
+-						to[i] = from[(int32_t)(xs - (uint32_t)dx)];
++					uint32_t xs = (uint32_t)((uint64_t)px0 * fLogicalW / fWidth) - (uint32_t)dx;
++					uint32_t acc = (uint32_t)(((uint64_t)px0 * fLogicalW) % fWidth);
++
++					for (uint32_t px = px0; px < px1; px++) {
++						to[px - px0] = from[xs];
++						acc += fLogicalW;
++						if (acc >= fWidth) {
++							acc -= fWidth;
++							xs++;
++						}
+ 					}
+ 				}
+ 			}
