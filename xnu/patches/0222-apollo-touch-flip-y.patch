@@ -1,0 +1,53 @@
+From: pipa <pipa@example.com>
+Subject: [PATCH] xnu 0222: apollo touch, a whole-report y turn (sweettouchflipy)
+
+The panel has reported y up from the bottom on both halves; the boot argument
+sweettouchflipy=1 turns the whole report over, where sweettouchinvy=1 only turns
+the left half. Which one is right is a property of the panel fitted, so both
+stay, and neither is on by default.
+
+---
+--- a/bsd/dev/sweet_touch.c
++++ b/bsd/dev/sweet_touch.c
+@@ -114,6 +114,7 @@
+ static bool touch_invx;
+ static bool touch_invy;
+ static bool touch_swap;
++static bool touch_flipy;   /* the whole report turned over, both halves */
+ static bool touch_raw16;   /* the panel reports 16-bit big-endian tenths of a pixel */
+ 
+ /* The console is invisible once iOS owns the screen, so keep the first reports here. */
+@@ -851,6 +852,12 @@
+ 		 */
+ 		if (touch_invx) x = TOUCH_ABS_X - 1 - x;
+ 		/*
++		 * (xnu 0222) sweettouchflipy=1 turns the whole report over: this panel counts
++		 * y up from the bottom on both halves, so the left-half rule below must not
++		 * be the only way to correct it.
++		 */
++		if (touch_flipy) y = TOUCH_ABS_Y - 1 - y;
++		/*
+ 		 * (xnu 0184) The left half is the one turned over. With sweettouchinvy=1 the
+ 		 * left half already lands where the finger is and the right half is upside
+ 		 * down, so the turn belongs to the left half alone; 0182 had it the other way
+@@ -1061,14 +1068,17 @@
+ 	if (PE_parse_boot_argn("sweettouchswap", &turn, sizeof(turn)))
+ 		touch_swap = turn != 0;
+ 	turn = 0;
++	if (PE_parse_boot_argn("sweettouchflipy", &turn, sizeof(turn)))
++		touch_flipy = turn != 0;
++	turn = 0;
+ 	if (PE_parse_boot_argn("sweettouchraw", &turn, sizeof(turn)))
+ 		touch_raw16 = turn != 0;
+ 	printf("SWEET TOUCH: coordinates %s (panel %dx%d)\n",
+ 	    touch_raw16 ? "16-bit tenths of a pixel" : "12-bit packed",
+ 	    TOUCH_ABS_X, TOUCH_ABS_Y);
+-	if (touch_invx || touch_invy || touch_swap)
+-		printf("SWEET TOUCH: report turned: invx %d invy %d swap %d (panel %dx%d)\n",
+-		    touch_invx, touch_invy, touch_swap, TOUCH_ABS_X, TOUCH_ABS_Y);
++	if (touch_invx || touch_invy || touch_swap || touch_flipy)
++		printf("SWEET TOUCH: report turned: invx %d invy %d swap %d flipy %d (panel %dx%d)\n",
++		    touch_invx, touch_invy, touch_swap, touch_flipy, TOUCH_ABS_X, TOUCH_ABS_Y);
+ 	st.stage = 4;
+ 	st.se_pa = TOUCH_SE_PA;
+ 	st.rst = TOUCH_RST_GPIO;
