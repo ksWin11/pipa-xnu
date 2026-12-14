@@ -1,0 +1,44 @@
+From: pipa <pipa@example.com>
+Subject: [PATCH] xnu 0223: apollo touch, which half counts y from the bottom
+
+Taps on the four corners show the panel reporting y up from the bottom on one
+half and down from the top on the other; 0179 saw the left half that way round
+and this panel the right one. So sweettouchflipy takes a number: 1 turns the
+whole report, 2 the right half only, 3 the left half only. 0 (the default) turns
+nothing, as before.
+
+---
+--- a/bsd/dev/sweet_touch.c
++++ b/bsd/dev/sweet_touch.c
+@@ -114,7 +114,10 @@
+ static bool touch_invx;
+ static bool touch_invy;
+ static bool touch_swap;
+-static bool touch_flipy;   /* the whole report turned over, both halves */
++static int touch_flipy;    /* 0 none, 1 both halves, 2 the right half, 3 the left half:
++                            * the panel counts y up from the bottom on one half and down
++                            * from the top on the other, and which half is which has now
++                            * been seen both ways round on two panels. */
+ static bool touch_raw16;   /* the panel reports 16-bit big-endian tenths of a pixel */
+ 
+ /* The console is invisible once iOS owns the screen, so keep the first reports here. */
+@@ -856,7 +859,9 @@
+ 		 * y up from the bottom on both halves, so the left-half rule below must not
+ 		 * be the only way to correct it.
+ 		 */
+-		if (touch_flipy) y = TOUCH_ABS_Y - 1 - y;
++		if (touch_flipy == 1 || (touch_flipy == 2 && x >= TOUCH_ABS_X / 2) ||
++		    (touch_flipy == 3 && x < TOUCH_ABS_X / 2))
++			y = TOUCH_ABS_Y - 1 - y;
+ 		/*
+ 		 * (xnu 0184) The left half is the one turned over. With sweettouchinvy=1 the
+ 		 * left half already lands where the finger is and the right half is upside
+@@ -1069,7 +1074,7 @@
+ 		touch_swap = turn != 0;
+ 	turn = 0;
+ 	if (PE_parse_boot_argn("sweettouchflipy", &turn, sizeof(turn)))
+-		touch_flipy = turn != 0;
++		touch_flipy = turn < 0 ? 0 : turn > 3 ? 3 : turn;
+ 	turn = 0;
+ 	if (PE_parse_boot_argn("sweettouchraw", &turn, sizeof(turn)))
+ 		touch_raw16 = turn != 0;
